@@ -229,10 +229,12 @@ class OPCUAMachineService {
       const writes = writeFields.map((field, index) => ({
         nodeId: nodeIds[field],
         attributeId: AttributeIds.Value,
-        value: new Variant({
-          dataType: writeDataTypes[field],
-          value: data[field],
-        }),
+        value: {
+          value: new Variant({
+            dataType: writeDataTypes[field],
+            value: data[field],
+          }),
+        },
       }));
       const statuses = await this.session.write(writes);
       const failed = statuses
