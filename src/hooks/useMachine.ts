@@ -5,21 +5,41 @@ function getErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
 
+async function callRemoteApi<T>(endpoint: string, body: object = {}): Promise<T> {
+  const response = await fetch(`/api/machine/${endpoint}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const result = (await response.json()) as T & { message?: string };
+
+  if (!response.ok) {
+    throw new Error(result.message || "Network request failed.");
+  }
+  return result;
+}
+
 export function useMachine() {
   const [isConnected, setIsConnected] = useState<boolean>(false);
   const [ipAddress, setIpAddress] = useState<string>("192.168.1.91");
+  const [portNumber, setPortNumber] = useState<number>(48010);
   const [machineData, setMachineData] = useState<MESDataFromMachine | null>(
     null,
   );
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Handle connection request
+  // Connect using the current port and reset displayed values after a successful session.
   const connect = async (ip: string) => {
     setLoading(true);
     setError(null);
     try {
-      const response = await window.machineApi.connect(ip, 48010);
+      const response = window.machineApi
+        ? await window.machineApi.connect(ip, portNumber)
+        : await callRemoteApi<{ success: boolean; message?: string }>(
+            "connect",
+            { ip, port: portNumber },
+          );
       if (response.success) {
         setIsConnected(true);
         setMachineData(null);
@@ -35,10 +55,14 @@ export function useMachine() {
     }
   };
 
-  // Handle disconnection request
+  // Disconnect and clear the last machine snapshot when the session closes.
   const disconnect = async () => {
     try {
-      const response = await window.machineApi.disconnect();
+      const response = window.machineApi
+        ? await window.machineApi.disconnect()
+        : await callRemoteApi<{ success: boolean; message?: string }>(
+            "disconnect",
+          );
       if (!response.success) {
         setError(response.message || "Error disconnecting");
         return;
@@ -51,10 +75,15 @@ export function useMachine() {
     }
   };
 
-  // Handle writing MES parameters to the machine
+  // Send the MES job fields through the preload API and surface failures in the UI.
   const writeJobData = async (data: MESDataToMachine) => {
     try {
-      const response = await window.machineApi.writeData(data);
+      const response = window.machineApi
+        ? await window.machineApi.writeData(data)
+        : await callRemoteApi<{ success: boolean; message?: string }>(
+            "write",
+            data,
+          );
       if (!response.success) {
         setError(response.message || "Write error");
       } else {
@@ -68,7 +97,7 @@ export function useMachine() {
     }
   };
 
-  // Background polling loop when connected
+  // Poll while connected; the cancellation flag prevents stale async responses updating state.
   useEffect(() => {
     if (!isConnected) return;
 
@@ -76,7 +105,13 @@ export function useMachine() {
     let timeout: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const response = await window.machineApi.readData();
+        const response = window.machineApi
+          ? await window.machineApi.readData()
+          : await callRemoteApi<{
+              success: boolean;
+              data?: MESDataFromMachine;
+              message?: string;
+            }>("read");
         if (cancelled) return;
         if (response.success && response.data) {
           setMachineData(response.data);
@@ -89,6 +124,7 @@ export function useMachine() {
           setError(getErrorMessage(err, "Machine read failed"));
         }
       } finally {
+        // Schedule the next read only after the current request finishes.
         if (!cancelled) timeout = setTimeout(poll, 1000);
       }
     };
@@ -102,7 +138,9 @@ export function useMachine() {
   return {
     isConnected,
     ipAddress,
+    portNumber,
     setIpAddress,
+    setPortNumber,
     machineData,
     loading,
     error,

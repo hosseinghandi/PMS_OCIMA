@@ -1,5 +1,6 @@
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain } = require("electron");
 const path = require("path");
+const { createServer } = require("./server.cjs");
 const {
   OPCUAClient,
   AttributeIds,
@@ -10,6 +11,7 @@ const {
   SecurityPolicy,
 } = require("node-opcua");
 
+// Keep the controller tag names in one place so reads and writes target the same nodes.
 const nodeIds = {
   pezziProdottiTot: "ns=2;s=Tags.PezziTot",
   pezziPlateau: "ns=2;s=Tags.PezziPlateau",
@@ -24,6 +26,7 @@ const nodeIds = {
 };
 
 const writeFields = ["numeroOrdine", "commessa", "quantitaRichiesta"];
+// These fields are text in the MES form and must be written using the matching OPC UA type.
 const writeDataTypes = {
   numeroOrdine: DataType.String,
   commessa: DataType.String,
@@ -55,6 +58,7 @@ class OPCUAMachineService {
   }
 
   async disconnect() {
+    // Clear references first so a failed close cannot leave the service appearing connected.
     const session = this.session;
     const client = this.client;
     this.session = null;
@@ -86,6 +90,7 @@ class OPCUAMachineService {
       return { success: false, message: "Enter a valid OPC UA port." };
     }
 
+    // Always release an earlier session before opening a new machine connection.
     try {
       await this.disconnect();
     } catch (error) {
@@ -111,7 +116,10 @@ class OPCUAMachineService {
       try {
         await client.disconnect();
       } catch (cleanupError) {
-        console.warn("Error cleaning up failed OPC UA connection:", cleanupError);
+        console.warn(
+          "Error cleaning up failed OPC UA connection:",
+          cleanupError,
+        );
       }
       console.error("OPC UA connection failed:", error);
       return { success: false, message: errorMessage(error) };
@@ -123,6 +131,7 @@ class OPCUAMachineService {
       return { success: false, message: "Not connected to the machine." };
     }
 
+    // Read status tags together to keep each displayed machine snapshot consistent.
     const fields = [
       "pezziProdottiTot",
       "pezziPlateau",
@@ -146,14 +155,20 @@ class OPCUAMachineService {
 
       if (invalid.length) {
         const details = invalid
-          .map(({ result, field }) => `${field}: ${statusMessage(result.statusCode)}`)
+          .map(
+            ({ result, field }) =>
+              `${field}: ${statusMessage(result.statusCode)}`,
+          )
           .join("; ");
         return { success: false, message: `OPC UA read failed — ${details}` };
       }
 
       const values = results.map((result) => result.value?.value);
       if (values.some((value) => value === null || value === undefined)) {
-        return { success: false, message: "The OPC UA server returned an empty value." };
+        return {
+          success: false,
+          message: "The OPC UA server returned an empty value.",
+        };
       }
 
       const total = values[0];
@@ -197,13 +212,16 @@ class OPCUAMachineService {
     }
 
     try {
+      // Confirm the server's tag types before sending values, avoiding invalid OPC UA writes.
       const nodes = await this.session.read(
         writeFields.map((field) => ({
           nodeId: nodeIds[field],
           attributeId: AttributeIds.Value,
         })),
       );
-      const badNode = nodes.find((node) => node.statusCode !== StatusCodes.Good);
+      const badNode = nodes.find(
+        (node) => node.statusCode !== StatusCodes.Good,
+      );
       if (badNode) {
         const index = nodes.indexOf(badNode);
         return {
@@ -226,7 +244,7 @@ class OPCUAMachineService {
         };
       }
 
-      const writes = writeFields.map((field, index) => ({
+      const writes = writeFields.map((field) => ({
         nodeId: nodeIds[field],
         attributeId: AttributeIds.Value,
         value: {
@@ -258,11 +276,13 @@ class OPCUAMachineService {
 
 const machineService = new OPCUAMachineService();
 let mainWindow;
+let machineServer;
 
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
+    icon: path.join(app.getAppPath(), "dist", "app-icon.ico"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -271,9 +291,10 @@ function createWindow() {
   });
 
   const devServerUrl =
-    process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:5173";
+    process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:3010";
+  // Development uses Vite's live server; packaged builds load the bundled renderer.
   if (app.isPackaged) {
-    mainWindow.loadFile(path.join(__dirname, "../dist/index.html"));
+    mainWindow.loadURL("http://127.0.0.1:3010");
   } else {
     mainWindow.loadURL(devServerUrl);
   }
@@ -283,13 +304,29 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  machineServer = createServer({
+    appPath: app.getAppPath(),
+    host: "0.0.0.0",
+    machineService,
+    port: app.isPackaged ? 3010 : Number(process.env.MACHINE_API_PORT) || 3011,
+  });
   createWindow();
+
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+}).catch((error) => {
+  console.error("Could not start the application server:", error);
+  dialog.showErrorBox(
+    "Delta Mini 15D Interface",
+    `Could not start the application server on port 3010.\n\n${errorMessage(error)}`,
+  );
+  app.quit();
 });
 
+// Close the OPC UA session when the desktop app is exiting.
 app.on("before-quit", () => {
+  machineServer?.close();
   void machineService.disconnect().catch((error) => {
     console.error("Error disconnecting OPC UA during shutdown:", error);
   });

@@ -2,7 +2,7 @@ const { spawn } = require("child_process");
 const { setTimeout: delay } = require("timers/promises");
 const electronPath = require("electron");
 
-const serverUrl = "http://127.0.0.1:5173";
+const serverUrl = "http://127.0.0.1:3010";
 const npmCli = process.env.npm_execpath;
 
 if (!npmCli) {
@@ -12,9 +12,23 @@ if (!npmCli) {
 
 const vite = spawn(
   process.execPath,
-  [npmCli, "run", "dev", "--", "--host", "127.0.0.1", "--strictPort"],
+  [
+    npmCli,
+    "run",
+    "dev",
+    "--",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "3010",
+    "--strictPort",
+  ],
   {
-    env: { ...process.env, VITE_DEV_SERVER_URL: serverUrl },
+    env: {
+      ...process.env,
+      MACHINE_API_PORT: "3011",
+      VITE_DEV_SERVER_URL: serverUrl,
+    },
     stdio: "inherit",
   },
 );
@@ -45,6 +59,7 @@ vite.on("exit", (code) => {
 });
 
 async function waitForVite() {
+  // Do not launch the desktop window until the renderer development server is responding.
   const deadline = Date.now() + 30000;
   while (!shuttingDown && Date.now() < deadline) {
     try {
@@ -68,9 +83,11 @@ waitForVite().then((ready) => {
   }
   if (shuttingDown) return;
 
+  // Pass the Vite URL to the Electron main process so it loads the development renderer.
   electron = spawn(electronPath, ["electron/main.cjs"], {
     env: {
       ...process.env,
+      MACHINE_API_PORT: "3011",
       NODE_ENV: "development",
       VITE_DEV_SERVER_URL: serverUrl,
     },

@@ -32,6 +32,6 @@ export interface MachineAPI {
 
 declare global {
   interface Window {
-    machineApi: MachineAPI;
+    machineApi?: MachineAPI;
   }
 }
