@@ -1,0 +1,228 @@
+import fs from "node:fs/promises";
+import http from "node:http";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { OPCUAMachineService } from "./machine-service.js";
+
+const contentTypes: Record<string, string> = {
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".ico": "image/x-icon",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+};
+
+type StartServerOptions = {
+  host?: string;
+  port?: number;
+  staticDirectory?: string;
+};
+
+function sendJson(
+  response: http.ServerResponse,
+  status: number,
+  data: unknown,
+): void {
+  response.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+  });
+  response.end(JSON.stringify(data));
+}
+
+async function readJson(request: http.IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > 16 * 1024) {
+      throw new Error("Request body exceeds the 16 KB limit.");
+    }
+    chunks.push(buffer);
+  }
+
+  const body = Buffer.concat(chunks).toString("utf8");
+  return body ? JSON.parse(body) : {};
+}
+
+// Resolve static paths beneath the build directory before reading any files.
+// Vite serves live files in development, so this is used only by packaged builds.
+async function serveFile(
+  request: http.IncomingMessage,
+  response: http.ServerResponse,
+  staticDirectory: string,
+  pathname: string,
+): Promise<void> {
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(pathname);
+  } catch {
+    sendJson(response, 400, { message: "Invalid URL path." });
+    return;
+  }
+
+  const relativePath = decodedPath === "/" ? "index.html" : decodedPath.slice(1);
+  const filePath = path.resolve(staticDirectory, relativePath);
+  const fromRoot = path.relative(staticDirectory, filePath);
+  if (fromRoot.startsWith("..") || path.isAbsolute(fromRoot)) {
+    sendJson(response, 403, { message: "Access denied." });
+    return;
+  }
+
+  try {
+    const file = await fs.readFile(filePath);
+    response.writeHead(200, {
+      "Content-Type":
+        contentTypes[path.extname(filePath).toLowerCase()] ||
+        "application/octet-stream",
+    });
+    response.end(request.method === "HEAD" ? undefined : file);
+  } catch (error) {
+    if (!path.extname(relativePath)) {
+      const index = await fs.readFile(path.join(staticDirectory, "index.html"));
+      response.writeHead(200, { "Content-Type": contentTypes[".html"] });
+      response.end(index);
+      return;
+    }
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      sendJson(response, 404, { message: "File not found." });
+      return;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Starts the OPC UA API used by both the browser UI and the installed desktop app.
+ * In development the frontend proxies /api requests here. Packaged Electron
+ * supplies the built UI directory so this same server hosts the renderer too.
+ */
+export async function startServer(options: StartServerOptions = {}) {
+  const host = options.host ?? "0.0.0.0";
+  const port = options.port ?? 3010;
+  const machine = new OPCUAMachineService();
+  const server = http.createServer(async (request, response) => {
+    let url: URL;
+    try {
+      url = new URL(
+        request.url ?? "/",
+        `http://${request.headers.host ?? "localhost"}`,
+      );
+    } catch {
+      sendJson(response, 400, { message: "Invalid request URL." });
+      return;
+    }
+    const { pathname } = url;
+
+    if (request.method === "GET" && pathname === "/health") {
+      sendJson(response, 200, { running: true });
+      return;
+    }
+
+    if (
+      options.staticDirectory &&
+      (request.method === "GET" || request.method === "HEAD")
+    ) {
+      try {
+        await serveFile(request, response, options.staticDirectory, pathname);
+      } catch (error) {
+        console.error("Could not serve the UI:", error);
+        if (!response.headersSent) {
+          sendJson(response, 500, { message: "Could not serve the UI." });
+        }
+      }
+      return;
+    }
+
+    // The renderer talks to one small HTTP API, whether opened in Electron
+    // or from another computer on the network.
+    if (request.method !== "POST" || !pathname.startsWith("/api/machine/")) {
+      sendJson(response, 404, { message: "Endpoint not found." });
+      return;
+    }
+
+    try {
+      const body = await readJson(request);
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        sendJson(response, 400, { success: false, message: "Expected a JSON object." });
+        return;
+      }
+      const input = body as Record<string, unknown>;
+      let result;
+
+      // Keep the network API aligned with the Electron bridge operations
+      // that the renderer previously called directly.
+      switch (pathname) {
+        case "/api/machine/connect":
+          result = await machine.connect(input.ip, input.port);
+          break;
+        case "/api/machine/disconnect":
+          await machine.disconnect();
+          result = { success: true };
+          break;
+        case "/api/machine/read":
+          result = await machine.readData();
+          break;
+        case "/api/machine/write":
+          result = await machine.writeData(body);
+          break;
+        default:
+          sendJson(response, 404, { message: "Endpoint not found." });
+          return;
+      }
+      sendJson(response, 200, result);
+    } catch (error) {
+      console.error("Machine API request failed:", error);
+      sendJson(response, 400, {
+        success: false,
+        message: error instanceof Error ? error.message : "Request failed.",
+      });
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => {
+      server.removeListener("error", reject);
+      resolve();
+    });
+  });
+
+  console.log(`Backend listening on http://${host}:${port}`);
+  return {
+    close: async () => {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+      await machine.disconnect();
+    },
+  };
+}
+
+// This file is the backend entry point in development and the server module
+// imported by Electron after packaging. Keeping startup here means both modes
+// run exactly the same HTTP routes and OPC UA service.
+const entryPath = process.argv[1];
+if (
+  entryPath &&
+  import.meta.url === pathToFileURL(path.resolve(entryPath)).href
+) {
+  void startServer({ host: "0.0.0.0", port: 3010 })
+    .then((backend) => {
+      const shutdown = () => {
+        void backend.close().catch((error: unknown) => {
+          console.error("Could not stop the backend cleanly:", error);
+          process.exitCode = 1;
+        });
+      };
+      process.once("SIGINT", shutdown);
+      process.once("SIGTERM", shutdown);
+    })
+    .catch((error: unknown) => {
+      console.error("Could not start the backend:", error);
+      process.exitCode = 1;
+    });
+}

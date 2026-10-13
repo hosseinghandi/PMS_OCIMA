@@ -1,14 +1,18 @@
-const { app, BrowserWindow, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, dialog } = require("electron");
 const path = require("path");
-const { createServer } = require("./server.cjs");
-const { OPCUAMachineService } = require("./machine-service.cjs");
+const { pathToFileURL } = require("url");
 
-const machineService = new OPCUAMachineService();
+let backend;
 let mainWindow;
-let machineServer;
 
-function errorMessage(error) {
-  return error instanceof Error ? error.message : String(error);
+function showStartupError(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error("Could not start the app:", error);
+  dialog.showErrorBox(
+    "Delta Mini 15D Interface",
+    `Could not start the local app server on port 3010.\n\n${message}`,
+  );
+  app.quit();
 }
 
 function createWindow() {
@@ -17,64 +21,55 @@ function createWindow() {
     height: 800,
     icon: path.join(app.getAppPath(), "dist", "app-icon.ico"),
     webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
 
-  mainWindow.loadFile(path.join(app.getAppPath(), "dist", "index.html"));
+  // Electron owns the desktop window; the backend serves its UI and API over HTTP.
+  void mainWindow
+    .loadURL("http://127.0.0.1:3010")
+    .catch(showStartupError);
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
 }
 
-app.whenReady().then(() => {
-  // Packaged builds serve the app to other devices on the local network.
-  if (app.isPackaged) {
-    machineServer = createServer({
-      appPath: app.getAppPath(),
-      host: "0.0.0.0",
-      machineService,
-      port: 3010,
+app.whenReady()
+  .then(async () => {
+    if (app.isPackaged) {
+      // The installer bundles compiled backend TypeScript. Electron starts it
+      // here so the window and other network clients share the same backend.
+      const serverModulePath = path.join(
+        app.getAppPath(),
+        "backend-dist",
+        "server.js",
+      );
+      const { startServer } = await import(
+        pathToFileURL(serverModulePath).href
+      );
+      backend = await startServer({
+        host: "0.0.0.0",
+        port: 3010,
+        staticDirectory: path.join(app.getAppPath(), "dist"),
+      });
+    }
+
+    createWindow();
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  })
+  .catch(showStartupError);
+
+app.on("before-quit", () => {
+  if (backend) {
+    void backend.close().catch((error) => {
+      console.error("Could not stop the backend cleanly:", error);
     });
   }
-
-  createWindow();
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
-  });
-}).catch((error) => {
-  console.error("Could not start the application server:", error);
-  dialog.showErrorBox(
-    "Delta Mini 15D Interface",
-    `Could not start the application server on port 3010.\n\n${errorMessage(error)}`,
-  );
-  app.quit();
-});
-
-// Close the OPC UA session when the desktop app is exiting.
-app.on("before-quit", () => {
-  machineServer?.close();
-  void machineService.disconnect().catch((error) => {
-    console.error("Error disconnecting OPC UA during shutdown:", error);
-  });
 });
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
-
-ipcMain.handle("machine:connect", (_, ip, port) =>
-  machineService.connect(ip, port),
-);
-ipcMain.handle("machine:disconnect", async () => {
-  try {
-    await machineService.disconnect();
-    return { success: true };
-  } catch (error) {
-    return { success: false, message: errorMessage(error) };
-  }
-});
-ipcMain.handle("machine:read", () => machineService.readData());
-ipcMain.handle("machine:write", (_, data) => machineService.writeData(data));

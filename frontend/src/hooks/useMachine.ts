@@ -34,12 +34,10 @@ export function useMachine() {
     setLoading(true);
     setError(null);
     try {
-      const response = window.machineApi
-        ? await window.machineApi.connect(ip, portNumber)
-        : await callRemoteApi<{ success: boolean; message?: string }>(
-            "connect",
-            { ip, port: portNumber },
-          );
+      const response = await callRemoteApi<{
+        success: boolean;
+        message?: string;
+      }>("connect", { ip, port: portNumber });
       if (response.success) {
         setIsConnected(true);
         setMachineData(null);
@@ -58,11 +56,10 @@ export function useMachine() {
   // Disconnect and clear the last machine snapshot when the session closes.
   const disconnect = async () => {
     try {
-      const response = window.machineApi
-        ? await window.machineApi.disconnect()
-        : await callRemoteApi<{ success: boolean; message?: string }>(
-            "disconnect",
-          );
+      const response = await callRemoteApi<{
+        success: boolean;
+        message?: string;
+      }>("disconnect");
       if (!response.success) {
         setError(response.message || "Error disconnecting");
         return;
@@ -78,12 +75,10 @@ export function useMachine() {
   // Send the MES job fields through the preload API and surface failures in the UI.
   const writeJobData = async (data: MESDataToMachine) => {
     try {
-      const response = window.machineApi
-        ? await window.machineApi.writeData(data)
-        : await callRemoteApi<{ success: boolean; message?: string }>(
-            "write",
-            data,
-          );
+      const response = await callRemoteApi<{
+        success: boolean;
+        message?: string;
+      }>("write", data);
       if (!response.success) {
         setError(response.message || "Write error");
       } else {
@@ -105,13 +100,11 @@ export function useMachine() {
     let timeout: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const response = window.machineApi
-          ? await window.machineApi.readData()
-          : await callRemoteApi<{
-              success: boolean;
-              data?: MESDataFromMachine;
-              message?: string;
-            }>("read");
+        const response = await callRemoteApi<{
+          success: boolean;
+          data?: MESDataFromMachine;
+          message?: string;
+        }>("read");
         if (cancelled) return;
         if (response.success && response.data) {
           setMachineData(response.data);
