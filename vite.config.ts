@@ -7,15 +7,15 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     host: "0.0.0.0",
-    port: 3010,
+    port: 5173,
     strictPort: true,
     proxy: {
-      "/api": "http://127.0.0.1:3011",
+      "/api": "http://127.0.0.1:3010",
     },
   },
   preview: {
     host: "0.0.0.0",
-    port: 3010,
+    port: 4173,
     strictPort: true,
   },
 });

@@ -122,7 +122,7 @@ function createServer({ appPath, host, machineService, port }) {
     }
   });
 
-  // Packaged builds serve on all network interfaces; development uses Vite on 3010.
+  // The app server is available to other devices on the local network.
   server.listen(port, host, () => {
     console.log(`App server listening on http://${host}:${port}`);
   });
