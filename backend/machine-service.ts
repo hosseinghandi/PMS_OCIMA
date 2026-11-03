@@ -76,6 +76,10 @@ export class OPCUAMachineService {
   private client: Client | null = null;
   private session: Session | null = null;
 
+  get isConnected(): boolean {
+    return this.session !== null;
+  }
+
   async disconnect(): Promise<void> {
     // Clear references before closing so a failed close cannot leave a stale connection.
     const session = this.session;
@@ -214,6 +218,29 @@ export class OPCUAMachineService {
     } catch (error) {
       console.error("OPC UA read failed:", error);
       return { success: false, message: errorMessage(error) };
+    }
+  }
+
+  async readJob(): Promise<{
+    commessa: string;
+    numeroOrdine: string;
+    quantitaRichiesta: string;
+  } | null> {
+    if (!this.session) return null;
+    try {
+      const results = await this.session.read(
+        writeFields.map((field) => ({
+          nodeId: nodeIds[field],
+          attributeId: AttributeIds.Value,
+        })),
+      );
+      if (results.some((result) => result.statusCode !== StatusCodes.Good)) return null;
+      const [numeroOrdine, commessa, quantitaRichiesta] = results.map((result) =>
+        String(result.value?.value ?? ""),
+      );
+      return { numeroOrdine, commessa, quantitaRichiesta };
+    } catch {
+      return null;
     }
   }
 

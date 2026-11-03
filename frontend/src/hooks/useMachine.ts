@@ -29,6 +29,51 @@ export function useMachine() {
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [reconnecting, setReconnecting] = useState<boolean>(false);
+  const [backendOffline, setBackendOffline] = useState<boolean>(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+
+  // Mirror the backend's real link state (it auto-connects and auto-retries on its own),
+  // and restore the saved IP/port only once, on the first response.
+  useEffect(() => {
+    let cancelled = false;
+    let first = true;
+    let timeout: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const status = await callRemoteApi<{
+          connected: boolean;
+          reconnecting: boolean;
+          ip: string | null;
+          port: number | null;
+          lastError: string | null;
+        }>("status");
+        if (cancelled) return;
+        if (first) {
+          if (status.ip) setIpAddress(status.ip);
+          if (status.port) setPortNumber(status.port);
+          first = false;
+        }
+        setBackendOffline(false);
+        setIsConnected(status.connected);
+        setReconnecting(status.reconnecting);
+        setStatusError(status.connected ? null : status.lastError);
+      } catch {
+        if (cancelled) return;
+        setBackendOffline(true);
+        setIsConnected(false);
+        setReconnecting(false);
+      } finally {
+        if (!cancelled) timeout = setTimeout(refresh, 2000);
+      }
+    };
+    void refresh();
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+    };
+  }, []);
+
   // Connect using the current port and reset displayed values after a successful session.
   const connect = async (ip: string) => {
     setLoading(true);
@@ -137,6 +182,9 @@ export function useMachine() {
     machineData,
     loading,
     error,
+    reconnecting,
+    backendOffline,
+    statusError,
     connect,
     disconnect,
     writeJobData,

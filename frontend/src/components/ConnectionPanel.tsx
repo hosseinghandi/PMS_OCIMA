@@ -2,6 +2,7 @@ import { Power } from "lucide-react";
 
 type ConnectionPanelProps = {
   isConnected: boolean;
+  reconnecting?: boolean;
   ipAddress: string;
   portNumber: number;
   loading: boolean;
@@ -11,8 +12,12 @@ type ConnectionPanelProps = {
   onDisconnect: () => void;
 };
 
+const inputClass =
+  "bg-canvas px-2.5 py-1 rounded-lg text-[13px] border border-line focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 disabled:opacity-50 font-mono text-ink";
+
 export function ConnectionPanel({
   isConnected,
+  reconnecting = false,
   ipAddress,
   portNumber,
   loading,
@@ -21,40 +26,34 @@ export function ConnectionPanel({
   onConnect,
   onDisconnect,
 }: ConnectionPanelProps) {
-  return (
-    <div className="flex flex-wrap items-center gap-3 bg-white p-2 rounded-xl border border-slate-400 shadow-sm">
-      <div className="flex flex-wrap items-center gap-2 px-1">
-        <span
-          aria-label={isConnected ? "Connesso" : "Disconnesso"}
-          className={`w-2.5 h-2.5 rounded-full ${
-            isConnected ? "bg-emerald-600 animate-pulse" : "bg-slate-400"
-          }`}
-        />
-        <input
-          aria-label="Indirizzo IP"
-          type="text"
-          value={ipAddress}
-          onChange={(event) => onIpAddressChange(event.target.value)}
-          disabled={isConnected}
-          className="bg-slate-100 px-3 py-1.5 rounded-lg text-sm w-36 sm:w-40 border border-slate-300 focus:outline-none focus:border-slate-600 disabled:opacity-50 font-mono text-slate-800"
-          placeholder="192.168.1.91"
-        />
-        <input
-          aria-label="Porta OPC UA"
-          type="number"
-          value={portNumber}
-          onChange={(event) => onPortNumberChange(Number(event.target.value))}
-          disabled={isConnected}
-          className="bg-slate-100 px-3 py-1.5 rounded-lg text-sm w-24 sm:w-28 border border-slate-300 focus:outline-none focus:border-slate-600 disabled:opacity-50 font-mono text-slate-800"
-          placeholder="Porta"
-        />
-      </div>
+  const locked = isConnected || reconnecting;
 
-      {isConnected ? (
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <input
+        aria-label="Indirizzo IP"
+        type="text"
+        value={ipAddress}
+        onChange={(event) => onIpAddressChange(event.target.value)}
+        disabled={locked}
+        className={`${inputClass} w-36`}
+        placeholder="192.168.1.91"
+      />
+      <input
+        aria-label="Porta OPC UA"
+        type="number"
+        value={portNumber}
+        onChange={(event) => onPortNumberChange(Number(event.target.value))}
+        disabled={locked}
+        className={`${inputClass} w-20`}
+        placeholder="Porta"
+      />
+
+      {locked ? (
         <button
           type="button"
           onClick={onDisconnect}
-          className="bg-slate-800 hover:bg-slate-900 text-white px-3.5 py-1.5 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+          className="bg-sidebar hover:bg-sidebar-soft text-white px-3.5 py-1 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 cursor-pointer"
         >
           <Power size={16} /> Disconnetti
         </button>
@@ -63,7 +62,7 @@ export function ConnectionPanel({
           type="button"
           onClick={onConnect}
           disabled={loading}
-          className="bg-slate-700 hover:bg-slate-800 text-white px-3.5 py-1.5 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 disabled:opacity-50 shadow-sm cursor-pointer"
+          className="bg-brand-500 hover:bg-brand-600 text-white px-3.5 py-1 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
         >
           <Power size={16} /> {loading ? "Connessione..." : "Connetti"}
         </button>

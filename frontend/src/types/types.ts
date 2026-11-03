@@ -13,3 +13,63 @@ export interface MESDataToMachine {
   commessa: string;
   quantitaRichiesta: string;
 }
+
+export type MachineState = "run" | "stop" | "alarm";
+
+export interface StateSegment {
+  from: number;
+  to: number;
+  state: MachineState;
+  job: string;
+  code: number;
+}
+
+export interface Timeline {
+  storage: {
+    usedBytes: number;
+    maxBytes: number;
+    totalSamples: number;
+    oldest: number | null;
+    newest: number | null;
+  };
+  states: StateSegment[];
+  jobs: { job: string; runMs: number; alarmMs: number; stopMs: number }[];
+}
+
+export interface JobSummary {
+  commessa: string;
+  ordine: string;
+  qtaRichiesta: string;
+  firstSeen: number;
+  lastSeen: number;
+  workMs: number;
+  alarmMs: number;
+  cycles: number;
+  avgCycleMs: number | null;
+  minCycleMs: number | null;
+  maxCycleMs: number | null;
+  alarms: number;
+  samples: number;
+  live: boolean;
+  running: boolean;
+  currentAlarm: number;
+}
+
+export interface JobCycle {
+  start: number;
+  end: number;
+  durationMs: number;
+  live?: boolean;
+}
+
+export interface JobEvent {
+  t: number;
+  type: "run" | "stop" | "alarm" | "alarm-clear" | "cycle-start" | "cycle-end";
+  code?: number;
+}
+
+export interface JobsResult {
+  jobs: JobSummary[];
+  totalJobs: number;
+  detail: { summary: JobSummary; cycles: JobCycle[]; events: JobEvent[] } | null;
+}

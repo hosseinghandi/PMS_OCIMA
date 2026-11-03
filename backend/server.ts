@@ -2,6 +2,8 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { ConnectionManager } from "./connection-manager.js";
+import { DataStore } from "./data-store.js";
 import { OPCUAMachineService } from "./machine-service.js";
 
 const contentTypes: Record<string, string> = {
@@ -18,6 +20,7 @@ type StartServerOptions = {
   host?: string;
   port?: number;
   staticDirectory?: string;
+  dataDirectory?: string;
 };
 
 function sendJson(
@@ -103,7 +106,13 @@ async function serveFile(
 export async function startServer(options: StartServerOptions = {}) {
   const host = options.host ?? "0.0.0.0";
   const port = options.port ?? 3010;
-  const machine = new OPCUAMachineService();
+  const store = new DataStore(
+    options.dataDirectory ??
+      process.env.DELTA_DATA_DIR ??
+      path.join(process.cwd(), "data"),
+  );
+  const machine = new ConnectionManager(new OPCUAMachineService(), store);
+  machine.start();
   const server = http.createServer(async (request, response) => {
     let url: URL;
     try {
@@ -139,7 +148,10 @@ export async function startServer(options: StartServerOptions = {}) {
 
     // The renderer talks to one small HTTP API, whether opened in Electron
     // or from another computer on the network.
-    if (request.method !== "POST" || !pathname.startsWith("/api/machine/")) {
+    if (
+      request.method !== "POST" ||
+      !(pathname.startsWith("/api/machine/") || pathname.startsWith("/api/data/"))
+    ) {
       sendJson(response, 404, { message: "Endpoint not found." });
       return;
     }
@@ -164,10 +176,44 @@ export async function startServer(options: StartServerOptions = {}) {
           result = { success: true };
           break;
         case "/api/machine/read":
-          result = await machine.readData();
+          result = machine.read();
+          break;
+        case "/api/machine/status":
+          result = machine.status();
           break;
         case "/api/machine/write":
-          result = await machine.writeData(body);
+          result = await machine.write(body);
+          break;
+        case "/api/data/timeline": {
+          const num = (value: unknown) =>
+            typeof value === "number" && Number.isFinite(value) ? value : undefined;
+          result = { success: true, ...store.timeline({ from: num(input.from), to: num(input.to) }) };
+          break;
+        }
+        case "/api/data/jobs":
+          result = {
+            success: true,
+            ...store.jobs({
+              search: typeof input.search === "string" ? input.search.slice(0, 100) : undefined,
+              commessa: typeof input.commessa === "string" ? input.commessa : undefined,
+            }),
+          };
+          break;
+        case "/api/data/delete-job": {
+          if (typeof input.commessa !== "string") throw new Error("Commessa non valida.");
+          result = { success: true, removed: store.deleteJob(input.commessa) };
+          break;
+        }
+        case "/api/data/location":
+          result = { success: true, ...store.location() };
+          break;
+        case "/api/data/set-location":
+          store.setLocation(input.directory as string);
+          result = { success: true, ...store.location() };
+          break;
+        case "/api/data/clear":
+          store.clear();
+          result = { success: true };
           break;
         default:
           sendJson(response, 404, { message: "Endpoint not found." });
@@ -197,7 +243,8 @@ export async function startServer(options: StartServerOptions = {}) {
       await new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
       });
-      await machine.disconnect();
+      await machine.stop();
+      store.close();
     },
   };
 }

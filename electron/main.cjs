@@ -1,9 +1,10 @@
-const { app, BrowserWindow, dialog } = require("electron");
+const { app, BrowserWindow, Menu, dialog } = require("electron");
 const path = require("path");
 const { pathToFileURL } = require("url");
 
 let backend;
 let mainWindow;
+const useDevServer = process.env.ELECTRON_DEV === "1";
 
 function showStartupError(error) {
   const message = error instanceof Error ? error.message : String(error);
@@ -27,19 +28,72 @@ function createWindow() {
   });
 
   // Electron owns the desktop window; the backend serves its UI and API over HTTP.
-  void mainWindow
-    .loadURL("http://127.0.0.1:3010")
-    .catch(showStartupError);
+  // ELECTRON_DEV=1 uses the Vite dev server (hot reload); otherwise the embedded backend serves the built UI.
+  const target = useDevServer
+    ? "http://127.0.0.1:5173"
+    : "http://127.0.0.1:3010";
+  const showLoadError = (detail) => {
+    const html = `<body style="font-family:sans-serif;padding:2rem;background:#cbd5e1;color:#0f172a">
+      <h2>Impossibile caricare l'interfaccia</h2>
+      <p>${String(detail).replace(/</g, "&lt;")}</p>
+      <p>Indirizzo: ${target}</p>
+      ${useDevServer ? "<p>Avvia prima <code>npm run dev</code> e <code>npm run backend</code>.</p>" : ""}
+      <button onclick="location.href='${target}'" style="padding:.5rem 1rem">Riprova</button></body>`;
+    void mainWindow?.loadURL(
+      `data:text/html;charset=utf-8,${encodeURIComponent(html)}`,
+    );
+  };
+  mainWindow.webContents.on(
+    "did-fail-load",
+    (_event, code, description, url, isMainFrame) => {
+      if (isMainFrame && url.startsWith(target)) showLoadError(description);
+    },
+  );
+  void mainWindow.loadURL(target).catch(() => undefined);
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
 }
 
+async function chooseDataFolder() {
+  const apiUrl = "http://127.0.0.1:3010/api/data";
+  const post = async (endpoint, body = {}) => {
+    const response = await fetch(`${apiUrl}/${endpoint}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.message || "Richiesta fallita.");
+    return result;
+  };
+  try {
+    const current = await post("location");
+    const picked = await dialog.showOpenDialog(mainWindow, {
+      title: "Salva dati in…",
+      defaultPath: current.directory,
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (picked.canceled || !picked.filePaths[0]) return;
+    const result = await post("set-location", { directory: picked.filePaths[0] });
+    await dialog.showMessageBox(mainWindow, {
+      type: "info",
+      message: "Cartella dati aggiornata",
+      detail: `${result.directory}\n\nI dati esistenti sono stati spostati.`,
+    });
+  } catch (error) {
+    dialog.showErrorBox(
+      "Cartella dati",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
 app.whenReady()
   .then(async () => {
-    if (app.isPackaged) {
-      // The installer bundles compiled backend TypeScript. Electron starts it
-      // here so the window and other network clients share the same backend.
+    if (!useDevServer) {
+      // Electron starts the compiled backend (built by `npm run build`) so the
+      // window and other network clients share the same backend.
       const serverModulePath = path.join(
         app.getAppPath(),
         "backend-dist",
@@ -52,9 +106,27 @@ app.whenReady()
         host: "0.0.0.0",
         port: 3010,
         staticDirectory: path.join(app.getAppPath(), "dist"),
+        dataDirectory: path.join(app.getPath("userData"), "data"),
       });
     }
 
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        {
+          label: "File",
+          submenu: [
+            {
+              label: "Salva dati in…",
+              accelerator: "CmdOrCtrl+Shift+S",
+              click: () => void chooseDataFolder(),
+            },
+            { type: "separator" },
+            { role: "quit", label: "Esci" },
+          ],
+        },
+        { label: "Visualizza", submenu: [{ role: "reload" }, { role: "togglefullscreen" }, { role: "toggleDevTools" }] },
+      ]),
+    );
     createWindow();
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

@@ -12,7 +12,8 @@
     "build": "tsc -b && npm run build:backend && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "electron": "electron .",
+    "electron": "npm run build && electron .",
+    "electron:dev": "node -e \"process.env.ELECTRON_DEV='1';require('node:child_process').spawn(require('electron'),['.'],{stdio:'inherit'})\"",
     "electron:build": "npm run build && electron-builder --win"
   },
   "dependencies": {

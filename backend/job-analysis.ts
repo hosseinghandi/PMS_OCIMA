@@ -1,0 +1,219 @@
+import type { Row } from "./data-store.js";
+
+const MAX_GAP_MS = 90_000;
+const MAX_CYCLE_MS = 6 * 60 * 60 * 1000;
+const MAX_CYCLES_LISTED = 300;
+const MAX_EVENTS_LISTED = 200;
+
+export type JobInfo = { commessa: string; numeroOrdine: string; quantitaRichiesta: string };
+export type JobMeta = Record<string, { ordine: string; qta: string; lastSeen: number }>;
+
+export type JobCycle = { start: number; end: number; durationMs: number; live?: boolean };
+
+export type JobEvent = {
+  t: number;
+  type: "run" | "stop" | "alarm" | "alarm-clear" | "cycle-start" | "cycle-end";
+  code?: number;
+};
+
+export type JobSummary = {
+  commessa: string;
+  ordine: string;
+  qtaRichiesta: string;
+  firstSeen: number;
+  lastSeen: number;
+  workMs: number;
+  alarmMs: number;
+  cycles: number;
+  avgCycleMs: number | null;
+  minCycleMs: number | null;
+  maxCycleMs: number | null;
+  alarms: number;
+  samples: number;
+  // True while this is the job currently loaded on a connected machine.
+  live: boolean;
+  running: boolean;
+  currentAlarm: number;
+};
+
+export type JobsResult = {
+  jobs: JobSummary[];
+  totalJobs: number;
+  detail: { summary: JobSummary; cycles: JobCycle[]; events: JobEvent[] } | null;
+};
+
+type Group = {
+  summary: JobSummary;
+  cycleMsTotal: number;
+  cycleCount: number;
+  cycleList: JobCycle[];
+  cycleStart: number | null;
+  events: JobEvent[];
+};
+
+/**
+ * `rows` may end with a synthetic row at "now" (see DataStore): it extends the time
+ * of the job still running, so the figures grow in real time instead of at the next change.
+ * `liveJob` is the job on the machine right now, or null when the machine is not reporting.
+ */
+export function analyzeJobs(
+  rows: Row[],
+  meta: JobMeta,
+  query: { search?: string; commessa?: string },
+  liveJob: string | null = null,
+): JobsResult {
+  const groups = new Map<string, Group>();
+
+  const group = (row: Row): Group => {
+    const key = row.j ?? "";
+    let g = groups.get(key);
+    if (!g) {
+      g = {
+        summary: {
+          commessa: key,
+          ordine: meta[key]?.ordine ?? "",
+          qtaRichiesta: meta[key]?.qta ?? "",
+          firstSeen: row.t,
+          lastSeen: row.t,
+          workMs: 0,
+          alarmMs: 0,
+          cycles: 0,
+          avgCycleMs: null,
+          minCycleMs: null,
+          maxCycleMs: null,
+          alarms: 0,
+          samples: 0,
+          live: false,
+          running: false,
+          currentAlarm: 0,
+        },
+        cycleMsTotal: 0,
+        cycleCount: 0,
+        cycleList: [],
+        cycleStart: null,
+        events: [],
+      };
+      groups.set(key, g);
+    }
+    return g;
+  };
+
+  const pushEvent = (g: Group, event: JobEvent) => {
+    g.events.push(event);
+    if (g.events.length > MAX_EVENTS_LISTED) g.events.shift();
+  };
+
+  for (let i = 0; i < rows.length; i++) {
+    const cur = rows[i];
+    const g = group(cur);
+    g.summary.samples++;
+    g.summary.lastSeen = Math.max(g.summary.lastSeen, cur.t);
+    g.summary.firstSeen = Math.min(g.summary.firstSeen, cur.t);
+    const prev = rows[i - 1];
+    const entering = !prev || (prev.j ?? "") !== (cur.j ?? "");
+
+    if (prev) {
+      const dt = cur.t - prev.t;
+      // Time between two samples belongs to the job active at the earlier one.
+      if (dt > 0 && dt <= MAX_GAP_MS) {
+        const owner = group(prev).summary;
+        if (prev.s) owner.workMs += dt;
+        if (prev.a !== 0) owner.alarmMs += dt;
+      }
+    }
+
+    // First sample of this job: report the state the machine was already in, since no
+    // transition will be seen for something that was already happening.
+    if (entering) {
+      if (prev?.s && !cur.s) pushEvent(group(prev), { t: cur.t, type: "stop" });
+      if (cur.s) pushEvent(g, { t: cur.t, type: "run" });
+      if (cur.a !== 0) {
+        g.summary.alarms++;
+        pushEvent(g, { t: cur.t, type: "alarm", code: cur.a });
+      }
+      if (cur.i || cur.s) {
+        g.cycleStart = cur.t;
+        pushEvent(g, { t: cur.t, type: "cycle-start" });
+      }
+      continue;
+    }
+
+    if (cur.a !== 0 && cur.a !== prev.a) g.summary.alarms++;
+
+    if (prev.s !== cur.s) pushEvent(g, { t: cur.t, type: cur.s ? "run" : "stop" });
+    if (cur.a !== prev.a) {
+      if (cur.a !== 0) pushEvent(g, { t: cur.t, type: "alarm", code: cur.a });
+      else pushEvent(g, { t: cur.t, type: "alarm-clear", code: prev.a });
+    }
+
+    // A cycle runs from the rising edge of "inizio ciclo" (or the machine starting, when the
+    // machine gives no start signal) to the next rising edge of "fine ciclo".
+    if ((!prev.i && cur.i) || (g.cycleStart === null && !prev.s && cur.s)) {
+      g.cycleStart = cur.t;
+      pushEvent(g, { t: cur.t, type: "cycle-start" });
+    }
+    if (!prev.f && cur.f) {
+      g.summary.cycles++;
+      pushEvent(g, { t: cur.t, type: "cycle-end" });
+      if (g.cycleStart !== null) {
+        const durationMs = cur.t - g.cycleStart;
+        if (durationMs > 0 && durationMs <= MAX_CYCLE_MS) {
+          g.cycleMsTotal += durationMs;
+          g.cycleCount++;
+          g.summary.minCycleMs =
+            g.summary.minCycleMs === null ? durationMs : Math.min(g.summary.minCycleMs, durationMs);
+          g.summary.maxCycleMs =
+            g.summary.maxCycleMs === null ? durationMs : Math.max(g.summary.maxCycleMs, durationMs);
+          g.cycleList.push({ start: g.cycleStart, end: cur.t, durationMs });
+          if (g.cycleList.length > MAX_CYCLES_LISTED) g.cycleList.shift();
+        }
+        g.cycleStart = null;
+      }
+    }
+  }
+
+  const last = rows[rows.length - 1];
+  const endT = last?.t ?? 0;
+  const liveGroup = liveJob !== null && last ? groups.get(last.j ?? "") : undefined;
+  if (liveGroup && last && (last.j ?? "") === liveJob) {
+    liveGroup.summary.live = true;
+    liveGroup.summary.running = last.s === 1;
+    liveGroup.summary.currentAlarm = last.a;
+  }
+
+  for (const g of groups.values()) {
+    const s = g.summary;
+    s.avgCycleMs = g.cycleCount ? g.cycleMsTotal / g.cycleCount : null;
+  }
+
+  const needle = query.search?.trim().toLowerCase();
+  const all = [...groups.values()].map((g) => g.summary);
+  const jobs = all
+    .filter(
+      (s) =>
+        !needle ||
+        s.commessa.toLowerCase().includes(needle) ||
+        s.ordine.toLowerCase().includes(needle),
+    )
+    .sort((a, b) => Number(b.live) - Number(a.live) || b.lastSeen - a.lastSeen)
+    .slice(0, 200);
+
+  let detail: JobsResult["detail"] = null;
+  if (query.commessa !== undefined) {
+    const g = groups.get(query.commessa);
+    if (g) {
+      const cycles = [...g.cycleList].reverse();
+      // The cycle in progress is shown right away, with its duration growing live.
+      if (g.summary.live && g.cycleStart !== null && endT - g.cycleStart <= MAX_CYCLE_MS) {
+        cycles.unshift({
+          start: g.cycleStart,
+          end: endT,
+          durationMs: Math.max(0, endT - g.cycleStart),
+          live: true,
+        });
+      }
+      detail = { summary: g.summary, cycles, events: [...g.events].reverse() };
+    }
+  }
+  return { jobs, totalJobs: all.length, detail };
+}

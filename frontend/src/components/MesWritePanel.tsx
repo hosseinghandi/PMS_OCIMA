@@ -3,6 +3,7 @@ import { CheckCircle2, FileText, Send } from "lucide-react";
 
 type MesWritePanelProps = {
   isConnected: boolean;
+  machineRunning: boolean;
   numeroOrdine: string;
   commessa: string;
   quantitaRichiesta: string;
@@ -25,8 +26,8 @@ function MesField({ label, value, placeholder, disabled, onChange }: FieldProps)
   const id = label.toLowerCase().replaceAll(" ", "-");
 
   return (
-    <div className="bg-white p-3 rounded-xl border border-slate-300 shadow-sm">
-      <label htmlFor={id} className="block text-xs font-semibold text-slate-700 mb-1 uppercase tracking-wide">
+    <div>
+      <label htmlFor={id} className="block text-xs font-semibold text-muted       mb-1 uppercase tracking-wide">
         {label}
       </label>
       <input
@@ -35,7 +36,7 @@ function MesField({ label, value, placeholder, disabled, onChange }: FieldProps)
         value={value}
         onChange={(event) => onChange(event.target.value)}
         disabled={disabled}
-        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-slate-600 disabled:opacity-40 font-mono transition"
+              className="w-full bg-white border border-line rounded-lg px-3 py-2 text-sm text-ink focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 disabled:opacity-50 disabled:bg-canvas font-mono transition"
         placeholder={placeholder}
       />
     </div>
@@ -44,6 +45,7 @@ function MesField({ label, value, placeholder, disabled, onChange }: FieldProps)
 
 export function MesWritePanel({
   isConnected,
+  machineRunning,
   numeroOrdine,
   commessa,
   quantitaRichiesta,
@@ -53,56 +55,69 @@ export function MesWritePanel({
   onQuantitaRichiestaChange,
   onSubmit,
 }: MesWritePanelProps) {
+  const locked = !isConnected || machineRunning;
   return (
-    <section className="bg-slate-200 border border-slate-400 rounded-2xl p-5 shadow-sm flex flex-col justify-between">
+    <section className="bg-white border border-line rounded-xl p-4 shadow-sm">
       <div>
-        <h2 className="text-base font-bold text-slate-800 mb-4 flex items-center gap-2 uppercase tracking-wider border-b border-slate-300 pb-2.5">
-          <FileText size={18} className="text-slate-700" /> DATI DAL MES
-        </h2>
+        <div className="flex items-center gap-2.5 mb-3">
+          <span className="w-8 h-8 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center">
+            <FileText size={16} />
+          </span>
+          <div>
+            <h2 className="text-sm font-bold leading-tight">Dati dal MES</h2>
+            <p className="text-[11px] text-muted">Parametri di lavoro da inviare alla macchina</p>
+          </div>
+        </div>
 
-        <form onSubmit={onSubmit} className="space-y-3">
+        <form onSubmit={onSubmit} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <MesField
             label="Numero Ordine"
             value={numeroOrdine}
             onChange={onNumeroOrdineChange}
-            disabled={!isConnected}
+            disabled={locked}
             placeholder="es. ORD-2026-001"
           />
           <MesField
             label="Commessa"
             value={commessa}
             onChange={onCommessaChange}
-            disabled={!isConnected}
+            disabled={locked}
             placeholder="es. CMMS-998"
           />
           <MesField
             label="Quantità Richiesta"
             value={quantitaRichiesta}
             onChange={onQuantitaRichiestaChange}
-            disabled={!isConnected}
+            disabled={locked}
             placeholder="es. 500"
           />
 
+          {machineRunning && (
+            <div role="alert" className="sm:col-span-3 text-xs font-semibold bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2 rounded-lg">
+              Macchina in lavorazione (RUN): la scrittura dei parametri è bloccata finché non si ferma.
+            </div>
+          )}
+
           <button
             type="submit"
-            disabled={!isConnected}
-            className="w-full mt-2 bg-slate-800 hover:bg-slate-900 text-white py-2.5 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2 disabled:opacity-40 shadow-sm cursor-pointer disabled:cursor-not-allowed"
+            disabled={locked}
+            className="sm:col-span-3 bg-brand-500 hover:bg-brand-600 text-white py-2 rounded-lg text-sm font-semibold transition flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
           >
             <Send size={16} /> Scrivi Parametri alla Macchina
           </button>
 
           {writeStatus && (
-            <div role="status" className="text-xs text-center font-medium bg-white p-2.5 rounded-xl border border-slate-300 text-slate-900 flex items-center justify-center gap-2 shadow-sm">
-              <CheckCircle2 size={16} className="text-slate-700" />
+            <div role="status" className="sm:col-span-3 text-xs text-center font-medium bg-brand-50 p-2.5 rounded-lg border border-brand-100 text-brand-700 flex items-center justify-center gap-2">
+              <CheckCircle2 size={16} />
               {writeStatus}
             </div>
           )}
         </form>
       </div>
 
-      <div className="mt-5 pt-3 border-t border-slate-300 text-xs text-slate-600 flex justify-between">
+      <div className="mt-3 pt-2 border-t border-line text-[11px] text-muted flex justify-between">
         <span>Canale Scrittura OPC UA</span>
-        <span className="font-mono text-slate-700">Node Tags Attivi</span>
+        <span className="font-mono">Node Tags Attivi</span>
       </div>
     </section>
   );
