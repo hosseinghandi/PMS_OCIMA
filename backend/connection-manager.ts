@@ -2,6 +2,8 @@ import { DataStore, type MachineSnapshot } from "./data-store.js";
 import { OPCUAMachineService } from "./machine-service.js";
 
 // Fast polling so short "inizio/fine ciclo" pulses are not missed; unchanged samples are not stored.
+const DEFAULT_IP = "192.168.1.91";
+const DEFAULT_PORT = 48010;
 const POLL_MS = 250;
 const RETRY_MS = 5000;
 const MAX_READ_FAILURES = 3;
@@ -20,9 +22,10 @@ export type ConnectionStatus = {
  * every polled sample, so data is collected even when no UI is open.
  */
 export class ConnectionManager {
-  private ip: string | null = null;
-  private port: number | null = null;
-  private wanted = false;
+  private ip: string | null = DEFAULT_IP;
+  private port: number | null = DEFAULT_PORT;
+  // Connects on its own at startup, even the very first time.
+  private wanted = true;
   private lastError: string | null = null;
   private latest: MachineSnapshot | null = null;
   private failures = 0;
@@ -41,7 +44,6 @@ export class ConnectionManager {
     if (saved) {
       this.ip = saved.ip;
       this.port = saved.port;
-      this.wanted = saved.autoConnect;
     }
     this.schedule(0);
   }

@@ -1,14 +1,8 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { BarChart3, ClipboardList, Gauge } from "lucide-react";
+import { useState } from "react";
+import { BarChart3, ChevronDown, ChevronRight, ClipboardList, Gauge } from "lucide-react";
 import { useMachine } from "./hooks/useMachine";
-import { ConnectionPanel } from "./components/ConnectionPanel";
-import { ErrorBanner } from "./components/ErrorBanner";
-import { MachineStatusPanel } from "./components/MachineStatusPanel";
-import { MesWritePanel } from "./components/MesWritePanel";
-import { AnalysisPanel } from "./components/AnalysisPanel";
-import { JobsPanel } from "./components/JobsPanel";
-
-type Tab = "control" | "jobs" | "analysis";
+import { machines, type MachineId, type Tab } from "./machines";
+import { MachineWorkspace } from "./MachineWorkspace";
 
 const tabs = [
   { id: "control", label: "Controllo", icon: Gauge },
@@ -16,74 +10,50 @@ const tabs = [
   { id: "analysis", label: "Analisi", icon: BarChart3 },
 ] as const;
 
-const tabTitles: Record<Tab, string> = {
-  control: "Controllo macchina",
-  jobs: "Commesse",
-  analysis: "Analisi dati",
-};
+const [delta, qgrind] = machines;
 
 export function App() {
-  const {
-    isConnected,
-    ipAddress,
-    setIpAddress,
-    setPortNumber,
-    portNumber,
-    machineData,
-    loading,
-    error,
-    reconnecting,
-    backendOffline,
-    statusError,
-    connect,
-    disconnect,
-    writeJobData,
-  } = useMachine();
-
-  const bannerMessage = backendOffline
-    ? "Servizio locale non raggiungibile. Avvia il backend (npm run backend) e riprova."
-    : !isConnected && reconnecting
-      ? `Macchina non raggiungibile${statusError ? `: ${statusError.split("\n")[0]}` : ""}. Nuovo tentativo in corso...`
-      : (error ?? (!isConnected ? statusError : null));
-
-  const [numeroOrdine, setNumeroOrdine] = useState("");
-  const [commessa, setCommessa] = useState("");
-  const [quantitaRichiesta, setQuantitaRichiesta] = useState("");
-  const [writeStatus, setWriteStatus] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("control");
-
-  useEffect(() => {
-    if (!writeStatus) return;
-    const timeoutId = window.setTimeout(() => setWriteStatus(null), 3000);
-    return () => window.clearTimeout(timeoutId);
-  }, [writeStatus]);
-
-  const handleWriteSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-
-    const result = await writeJobData({
-      numeroOrdine,
-      commessa,
-      quantitaRichiesta,
-    });
-
-    setWriteStatus(
-      result.success
-        ? "Parametri inviati con successo!"
-        : result.message || "Invio parametri fallito.",
-    );
+  // Both links stay alive in the background; the sidebar only chooses what is shown.
+  const connections = {
+    delta: useMachine(delta.api, delta.defaultIp, delta.defaultPort),
+    qgrind: useMachine(qgrind.api, qgrind.defaultIp, qgrind.defaultPort),
   };
+  const [active, setActive] = useState<MachineId>("delta");
+  const [tab, setTab] = useState<Tab>("control");
+  const [qgrindOpen, setQgrindOpen] = useState(false);
 
-  const linkLabel = isConnected
+  const config = machines.find((item) => item.id === active) ?? delta;
+  const machine = connections[active];
+
+  const linkLabel = machine.isConnected
     ? "Macchina collegata"
-    : reconnecting
+    : machine.reconnecting
       ? "Riconnessione..."
       : "Macchina scollegata";
-  const linkDot = isConnected
+  const linkDot = machine.isConnected
     ? "bg-brand-500 animate-pulse"
-    : reconnecting
+    : machine.reconnecting
       ? "bg-amber-400 animate-pulse"
       : "bg-slate-500";
+
+  const tabButtons = (id: MachineId) =>
+    tabs.map(({ id: tabId, label, icon: Icon }) => (
+      <button
+        key={tabId}
+        type="button"
+        onClick={() => {
+          setActive(id);
+          setTab(tabId);
+        }}
+        className={`flex items-center gap-3 px-3.5 py-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
+          active === id && tab === tabId
+            ? "bg-brand-500 text-white"
+            : "text-white/70 hover:bg-sidebar-soft hover:text-white"
+        }`}
+      >
+        <Icon size={18} /> {label}
+      </button>
+    ));
 
   return (
     <div className="flex min-h-screen bg-canvas text-ink">
@@ -94,22 +64,18 @@ export function App() {
 
         <nav className="px-4 pt-6 flex flex-col gap-1.5">
           <p className="px-3 pb-3 text-[11px] font-bold tracking-widest text-white/50 uppercase">
-            Delta Mini 15D
+            {delta.label}
           </p>
-          {tabs.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setTab(id)}
-              className={`flex items-center gap-3 px-3.5 py-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
-                tab === id
-                  ? "bg-brand-500 text-white"
-                  : "text-white/70 hover:bg-sidebar-soft hover:text-white"
-              }`}
-            >
-              <Icon size={18} /> {label}
-            </button>
-          ))}
+          {tabButtons("delta")}
+
+          <button
+            type="button"
+            onClick={() => setQgrindOpen((open) => !open)}
+            className="mt-4 px-3 pb-1 flex items-center justify-between text-base font-extrabold tracking-wide text-white uppercase cursor-pointer"
+          >
+            {qgrind.label} {qgrindOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+          </button>
+          {qgrindOpen && tabButtons("qgrind")}
         </nav>
 
         <div className="mt-auto m-4 p-4 rounded-lg bg-sidebar-soft border border-white/10">
@@ -118,71 +84,13 @@ export function App() {
             {linkLabel}
           </div>
           <p className="mt-1.5 text-xs font-mono text-white/60 truncate">
-            {ipAddress}:{portNumber}
+            {machine.ipAddress}:{machine.portNumber}
           </p>
         </div>
       </aside>
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="bg-white border-b border-line px-5 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div>
-            <h1 className="text-base font-bold tracking-tight leading-tight">
-              {tabTitles[tab]}
-            </h1>
-            <p className="text-[11px] text-muted">
-              Interfaccia OPC UA ABB NextMove ESB2
-            </p>
-          </div>
-
-          <ConnectionPanel
-            isConnected={isConnected}
-            reconnecting={reconnecting}
-            ipAddress={ipAddress}
-            portNumber={portNumber}
-            loading={loading}
-            onIpAddressChange={setIpAddress}
-            onPortNumberChange={setPortNumber}
-            onConnect={() => connect(ipAddress)}
-            onDisconnect={disconnect}
-          />
-        </header>
-
-        <main className="flex-1 p-4">
-          <div className="max-w-6xl mx-auto">
-            {bannerMessage && (
-              <ErrorBanner
-                message={bannerMessage}
-                tone={!backendOffline && !error && reconnecting ? "warning" : "error"}
-              />
-            )}
-
-            {tab === "jobs" ? (
-              <JobsPanel />
-            ) : tab === "analysis" ? (
-              <AnalysisPanel />
-            ) : (
-              <div className="flex flex-col gap-4">
-                <MachineStatusPanel
-                  machineData={machineData}
-                  isConnected={isConnected}
-                />
-
-                <MesWritePanel
-                  isConnected={isConnected}
-                  machineRunning={isConnected && Boolean(machineData?.stato)}
-                  numeroOrdine={numeroOrdine}
-                  commessa={commessa}
-                  quantitaRichiesta={quantitaRichiesta}
-                  writeStatus={writeStatus}
-                  onNumeroOrdineChange={setNumeroOrdine}
-                  onCommessaChange={setCommessa}
-                  onQuantitaRichiestaChange={setQuantitaRichiesta}
-                  onSubmit={handleWriteSubmit}
-                />
-              </div>
-            )}
-          </div>
-        </main>
+        <MachineWorkspace key={active} config={config} tab={tab} machine={machine} />
 
         <footer className="border-t border-line bg-white px-4 py-1.5 text-center text-[11px] text-muted">
           Copyright © 2026 OCIMA. All rights reserved.

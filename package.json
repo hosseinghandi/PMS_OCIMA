@@ -13,11 +13,13 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "electron": "npm run build && electron .",
+    "desktop": "npm run build && electron .",
     "electron:dev": "node -e \"process.env.ELECTRON_DEV='1';require('node:child_process').spawn(require('electron'),['.'],{stdio:'inherit'})\"",
     "electron:build": "npm run build && electron-builder --win"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
+    "fast-xml-parser": "^5.12.0",
     "lucide-react": "^1.55.0",
     "node-opcua": "^2.187.5",
     "react": "^19.2.8",

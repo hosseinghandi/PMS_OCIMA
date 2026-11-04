@@ -99,11 +99,10 @@ function EditJobDialog({
   job: JobSummary;
   existing: string[];
   onClose: () => void;
-  onSave: (changes: { newCommessa: string; ordine: string; qta: string }) => Promise<void>;
+  onSave: (changes: { newCommessa: string; ordine: string }) => Promise<void>;
 }) {
   const [name, setName] = useState(job.commessa);
   const [ordine, setOrdine] = useState(job.ordine);
-  const [qta, setQta] = useState(job.qtaRichiesta);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const trimmed = name.trim();
@@ -116,7 +115,7 @@ function EditJobDialog({
     if (merges && !window.confirm(`La commessa "${trimmed}" esiste già: i dati verranno uniti. Continuare?`)) return;
     setBusy(true);
     try {
-      await onSave({ newCommessa: trimmed, ordine, qta });
+      await onSave({ newCommessa: trimmed, ordine });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Errore.");
       setBusy(false);
@@ -139,10 +138,6 @@ function EditJobDialog({
         <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
           Ordine
           <input className={field} value={ordine} maxLength={64} onChange={(e) => setOrdine(e.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
-          Quantità richiesta
-          <input className={field} value={qta} maxLength={32} onChange={(e) => setQta(e.target.value)} />
         </label>
         {merges && <p className="text-xs text-amber-700">Esiste già una commessa con questo nome: i dati saranno uniti.</p>}
         {error && <p className="text-xs text-red-700">{error}</p>}
@@ -222,14 +217,14 @@ function PasswordDialog({
   );
 }
 
-export function JobsPanel() {
+export function JobsPanel({ dataApi }: { dataApi: string }) {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
-  const { result, error, deleteJob, resetJob, editJob } = useJobs(search, selected);
+  const { result, error, deleteJob, resetJob, editJob } = useJobs(dataApi, search, selected);
   const [editing, setEditing] = useState<JobSummary | null>(null);
   const [protectedAction, setProtectedAction] = useState<{ kind: "delete" | "reset"; job: JobSummary } | null>(null);
   const [range, setRange] = useState<{ from: number | null; to: number | null }>({ from: null, to: null });
-  const { timeline } = useTimeline({ from: null, to: null });
+  const { timeline } = useTimeline(dataApi, { from: null, to: null });
 
   const passwordDialog = protectedAction && (
     <PasswordDialog
@@ -313,7 +308,6 @@ export function JobsPanel() {
                 </div>
                 <p className="text-sm text-muted">
                   {summary.ordine ? `Ordine ${summary.ordine} · ` : ""}
-                  {summary.qtaRichiesta ? `Quantità richiesta ${summary.qtaRichiesta} · ` : ""}
                   dal {fmtDate(summary.firstSeen)}
                 </p>
               </div>

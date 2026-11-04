@@ -6,12 +6,13 @@ export interface MESDataFromMachine {
   allarme: number;
   inizioCiclo: boolean;
   fineCiclo: boolean;
+  // Machine-specific rows shown under the common ones (e.g. Q-Grind execution, errors).
+  extra?: { label: string; value: string }[];
 }
 
 export interface MESDataToMachine {
   numeroOrdine: string;
   commessa: string;
-  quantitaRichiesta: string;
 }
 
 export type MachineState = "run" | "stop" | "alarm";

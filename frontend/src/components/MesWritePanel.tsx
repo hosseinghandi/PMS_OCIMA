@@ -6,12 +6,11 @@ type MesWritePanelProps = {
   machineRunning: boolean;
   numeroOrdine: string;
   commessa: string;
-  quantitaRichiesta: string;
   writeStatus: string | null;
   onNumeroOrdineChange: (value: string) => void;
   onCommessaChange: (value: string) => void;
-  onQuantitaRichiestaChange: (value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  channel?: string;
 };
 
 type FieldProps = {
@@ -48,12 +47,11 @@ export function MesWritePanel({
   machineRunning,
   numeroOrdine,
   commessa,
-  quantitaRichiesta,
   writeStatus,
   onNumeroOrdineChange,
   onCommessaChange,
-  onQuantitaRichiestaChange,
   onSubmit,
+  channel = "Canale Scrittura OPC UA",
 }: MesWritePanelProps) {
   const locked = !isConnected || machineRunning;
   return (
@@ -69,7 +67,7 @@ export function MesWritePanel({
           </div>
         </div>
 
-        <form onSubmit={onSubmit} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <form onSubmit={onSubmit} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <MesField
             label="Numero Ordine"
             value={numeroOrdine}
@@ -84,16 +82,9 @@ export function MesWritePanel({
             disabled={locked}
             placeholder="es. CMMS-998"
           />
-          <MesField
-            label="Quantità Richiesta"
-            value={quantitaRichiesta}
-            onChange={onQuantitaRichiestaChange}
-            disabled={locked}
-            placeholder="es. 500"
-          />
 
           {machineRunning && (
-            <div role="alert" className="sm:col-span-3 text-xs font-semibold bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2 rounded-lg">
+            <div role="alert" className="sm:col-span-2 text-xs font-semibold bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2 rounded-lg">
               Macchina in lavorazione (RUN): la scrittura dei parametri è bloccata finché non si ferma.
             </div>
           )}
@@ -101,13 +92,13 @@ export function MesWritePanel({
           <button
             type="submit"
             disabled={locked}
-            className="sm:col-span-3 bg-brand-500 hover:bg-brand-600 text-white py-2 rounded-lg text-sm font-semibold transition flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+            className="sm:col-span-2 bg-brand-500 hover:bg-brand-600 text-white py-2 rounded-lg text-sm font-semibold transition flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
           >
             <Send size={16} /> Scrivi Parametri alla Macchina
           </button>
 
           {writeStatus && (
-            <div role="status" className="sm:col-span-3 text-xs text-center font-medium bg-brand-50 p-2.5 rounded-lg border border-brand-100 text-brand-700 flex items-center justify-center gap-2">
+            <div role="status" className="sm:col-span-2 text-xs text-center font-medium bg-brand-50 p-2.5 rounded-lg border border-brand-100 text-brand-700 flex items-center justify-center gap-2">
               <CheckCircle2 size={16} />
               {writeStatus}
             </div>
@@ -116,7 +107,7 @@ export function MesWritePanel({
       </div>
 
       <div className="mt-3 pt-2 border-t border-line text-[11px] text-muted flex justify-between">
-        <span>Canale Scrittura OPC UA</span>
+        <span>{channel}</span>
         <span className="font-mono">Node Tags Attivi</span>
       </div>
     </section>

@@ -7,30 +7,14 @@ type MachineData = ReturnType<typeof useMachine>["machineData"];
 type MachineStatusPanelProps = {
   machineData: MachineData;
   isConnected: boolean;
+  // Machines without drift and cycle signals (Q-Grind) hide those rows.
+  showCycleSignals?: boolean;
 };
-
-function MetricRow({
-  label,
-  value,
-}: {
-  label: string;
-  value: string | number;
-}) {
-  return (
-    <div className="bg-canvas px-3 py-2 rounded-lg border border-line">
-      <span className="block text-[10px] text-muted uppercase tracking-wide font-semibold">
-        {label}
-      </span>
-      <span className="text-2xl font-extrabold text-ink font-mono leading-tight">
-        {value}
-      </span>
-    </div>
-  );
-}
 
 export function MachineStatusPanel({
   machineData,
   isConnected,
+  showCycleSignals = true,
 }: MachineStatusPanelProps) {
   return (
     <section className="bg-white border border-line rounded-xl p-4 shadow-sm">
@@ -47,16 +31,6 @@ export function MachineStatusPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 mb-2">
-          <MetricRow
-            label="Pezzi Totali"
-            value={machineData?.pezziProdottiTot ?? 0}
-          />
-          <MetricRow
-            label="Pezzi Plateau"
-            value={machineData?.pezziPlateau ?? 0}
-          />
-        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
           <StatusRow
             label="Stato"
@@ -70,21 +44,33 @@ export function MachineStatusPanel({
             value={machineData?.allarme ?? 0}
             emphasis="alarm"
           />
-          <StatusRow
-            label="Stato Deriva"
-            value=""
-            active={Boolean(machineData?.statoDeriva)}
-            activeText="ATTIVO"
-            inactiveText="INATTIVO"
-          />
-          <StatusRow
-            label="Inizio Ciclo"
-            value={machineData?.inizioCiclo ? "ATTIVO" : "DISATTIVO"}
-          />
-          <StatusRow
-            label="Fine Ciclo"
-            value={machineData?.fineCiclo ? "COMPLETATO" : "IN CORSO"}
-          />
+          {showCycleSignals && (
+            <>
+              <StatusRow
+                label="Stato Deriva"
+                value=""
+                active={Boolean(machineData?.statoDeriva)}
+                activeText="ATTIVO"
+                inactiveText="INATTIVO"
+              />
+              <StatusRow
+                label="Inizio Ciclo"
+                value={machineData?.inizioCiclo ? "ATTIVO" : "DISATTIVO"}
+              />
+              <StatusRow
+                label="Fine Ciclo"
+                value={machineData?.fineCiclo ? "COMPLETATO" : "IN CORSO"}
+              />
+            </>
+          )}
+          {machineData?.extra?.map(({ label, value }) => (
+            <StatusRow
+              key={label}
+              label={label}
+              value={value}
+              emphasis={label === "Errori" ? "alarm" : "normal"}
+            />
+          ))}
         </div>
       </div>
 

@@ -21,7 +21,6 @@ type MESDataFromMachine = {
 type MESDataToMachine = {
   numeroOrdine: string;
   commessa: string;
-  quantitaRichiesta: string;
 };
 
 const nodeIds = {
@@ -34,13 +33,11 @@ const nodeIds = {
   fineCiclo: "ns=2;s=Tags.FineCiclo",
   numeroOrdine: "ns=2;s=Tags.NumeroOrdine",
   commessa: "ns=2;s=Tags.Commessa",
-  quantitaRichiesta: "ns=2;s=Tags.QtaRichiesta",
 } as const;
 
 const writeFields = [
   "numeroOrdine",
   "commessa",
-  "quantitaRichiesta",
 ] as const;
 type WriteField = (typeof writeFields)[number];
 type Client = ReturnType<typeof OPCUAClient.create>;
@@ -49,7 +46,6 @@ type Session = import("node-opcua-client").ClientSession;
 const writeDataTypes: Record<WriteField, DataType> = {
   numeroOrdine: DataType.String,
   commessa: DataType.String,
-  quantitaRichiesta: DataType.String,
 };
 
 function errorMessage(error: unknown): string {
@@ -235,10 +231,10 @@ export class OPCUAMachineService {
         })),
       );
       if (results.some((result) => result.statusCode !== StatusCodes.Good)) return null;
-      const [numeroOrdine, commessa, quantitaRichiesta] = results.map((result) =>
+      const [numeroOrdine, commessa] = results.map((result) =>
         String(result.value?.value ?? ""),
       );
-      return { numeroOrdine, commessa, quantitaRichiesta };
+      return { numeroOrdine, commessa, quantitaRichiesta: "" };
     } catch {
       return null;
     }

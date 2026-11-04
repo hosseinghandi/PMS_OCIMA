@@ -1,0 +1,112 @@
+import { useEffect, useState, type FormEvent } from "react";
+import type { useMachine } from "./hooks/useMachine";
+import { tabTitles, type MachineConfig, type Tab } from "./machines";
+import { ConnectionPanel } from "./components/ConnectionPanel";
+import { ErrorBanner } from "./components/ErrorBanner";
+import { MachineStatusPanel } from "./components/MachineStatusPanel";
+import { MesWritePanel } from "./components/MesWritePanel";
+import { AnalysisPanel } from "./components/AnalysisPanel";
+import { JobsPanel } from "./components/JobsPanel";
+
+type Props = {
+  config: MachineConfig;
+  tab: Tab;
+  machine: ReturnType<typeof useMachine>;
+};
+
+function ControlTab({ config, machine }: Omit<Props, "tab">) {
+  const [numeroOrdine, setNumeroOrdine] = useState("");
+  const [commessa, setCommessa] = useState("");
+  const [writeStatus, setWriteStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!writeStatus) return;
+    const timeoutId = window.setTimeout(() => setWriteStatus(null), 3000);
+    return () => window.clearTimeout(timeoutId);
+  }, [writeStatus]);
+
+  const handleWriteSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const result = await machine.writeJobData({ numeroOrdine, commessa });
+    setWriteStatus(
+      result.success ? "Parametri inviati con successo!" : result.message || "Invio parametri fallito.",
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <MachineStatusPanel
+        machineData={machine.machineData}
+        isConnected={machine.isConnected}
+        showCycleSignals={config.hasCycleSignals}
+      />
+      <MesWritePanel
+        isConnected={machine.isConnected}
+        machineRunning={
+          config.lockWhileRunning && machine.isConnected && Boolean(machine.machineData?.stato)
+        }
+        numeroOrdine={numeroOrdine}
+        commessa={commessa}
+        writeStatus={writeStatus}
+        onNumeroOrdineChange={setNumeroOrdine}
+        onCommessaChange={setCommessa}
+        onSubmit={handleWriteSubmit}
+        channel={config.writeChannel}
+      />
+    </div>
+  );
+}
+
+/** Header and content of one machine: identical for every machine, only the config differs. */
+export function MachineWorkspace({ config, tab, machine }: Props) {
+  const { isConnected, reconnecting, backendOffline, statusError, error } = machine;
+
+  const bannerMessage = backendOffline
+    ? "Servizio locale non raggiungibile. Avvia il backend (npm run backend) e riprova."
+    : !isConnected && reconnecting
+      ? `Macchina non raggiungibile${statusError ? `: ${statusError.split("\n")[0]}` : ""}. Nuovo tentativo in corso...`
+      : (error ?? (!isConnected ? statusError : null));
+
+  return (
+    <>
+      <header className="bg-white border-b border-line px-5 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div>
+          <h1 className="text-base font-bold tracking-tight leading-tight">{tabTitles[tab]}</h1>
+          <p className="text-[11px] text-muted">{config.subtitle}</p>
+        </div>
+
+        <ConnectionPanel
+          isConnected={isConnected}
+          reconnecting={reconnecting}
+          ipAddress={machine.ipAddress}
+          portNumber={machine.portNumber}
+          loading={machine.loading}
+          onIpAddressChange={machine.setIpAddress}
+          onPortNumberChange={machine.setPortNumber}
+          onConnect={() => machine.connect(machine.ipAddress)}
+          onDisconnect={machine.disconnect}
+          portLabel={config.portLabel}
+        />
+      </header>
+
+      <main className="flex-1 p-4">
+        <div className="max-w-6xl mx-auto">
+          {bannerMessage && (
+            <ErrorBanner
+              message={bannerMessage}
+              tone={!backendOffline && !error && reconnecting ? "warning" : "error"}
+            />
+          )}
+
+          {tab === "jobs" ? (
+            <JobsPanel dataApi={config.dataApi} />
+          ) : tab === "analysis" ? (
+            <AnalysisPanel dataApi={config.dataApi} />
+          ) : (
+            <ControlTab config={config} machine={machine} />
+          )}
+        </div>
+      </main>
+    </>
+  );
+}

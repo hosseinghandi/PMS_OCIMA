@@ -5,8 +5,8 @@ function getErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
 
-async function callRemoteApi<T>(endpoint: string, body: object = {}): Promise<T> {
-  const response = await fetch(`/api/machine/${endpoint}`, {
+async function callRemoteApi<T>(machineApi: string, endpoint: string, body: object = {}): Promise<T> {
+  const response = await fetch(`/api/${machineApi}/${endpoint}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -19,10 +19,10 @@ async function callRemoteApi<T>(endpoint: string, body: object = {}): Promise<T>
   return result;
 }
 
-export function useMachine() {
+export function useMachine(machineApi: string, defaultIp: string, defaultPort: number) {
   const [isConnected, setIsConnected] = useState<boolean>(false);
-  const [ipAddress, setIpAddress] = useState<string>("192.168.1.91");
-  const [portNumber, setPortNumber] = useState<number>(48010);
+  const [ipAddress, setIpAddress] = useState<string>(defaultIp);
+  const [portNumber, setPortNumber] = useState<number>(defaultPort);
   const [machineData, setMachineData] = useState<MESDataFromMachine | null>(
     null,
   );
@@ -47,7 +47,7 @@ export function useMachine() {
           ip: string | null;
           port: number | null;
           lastError: string | null;
-        }>("status");
+        }>(machineApi, "status");
         if (cancelled) return;
         if (first) {
           if (status.ip) setIpAddress(status.ip);
@@ -72,7 +72,7 @@ export function useMachine() {
       cancelled = true;
       clearTimeout(timeout);
     };
-  }, []);
+  }, [machineApi]);
 
   // Connect using the current port and reset displayed values after a successful session.
   const connect = async (ip: string) => {
@@ -82,7 +82,7 @@ export function useMachine() {
       const response = await callRemoteApi<{
         success: boolean;
         message?: string;
-      }>("connect", { ip, port: portNumber });
+      }>(machineApi, "connect", { ip, port: portNumber });
       if (response.success) {
         setIsConnected(true);
         setMachineData(null);
@@ -104,7 +104,7 @@ export function useMachine() {
       const response = await callRemoteApi<{
         success: boolean;
         message?: string;
-      }>("disconnect");
+      }>(machineApi, "disconnect");
       if (!response.success) {
         setError(response.message || "Error disconnecting");
         return;
@@ -123,7 +123,7 @@ export function useMachine() {
       const response = await callRemoteApi<{
         success: boolean;
         message?: string;
-      }>("write", data);
+      }>(machineApi, "write", data);
       if (!response.success) {
         setError(response.message || "Write error");
       } else {
@@ -149,7 +149,7 @@ export function useMachine() {
           success: boolean;
           data?: MESDataFromMachine;
           message?: string;
-        }>("read");
+        }>(machineApi, "read");
         if (cancelled) return;
         if (response.success && response.data) {
           setMachineData(response.data);
@@ -171,7 +171,7 @@ export function useMachine() {
       cancelled = true;
       clearTimeout(timeout);
     };
-  }, [isConnected]);
+  }, [isConnected, machineApi]);
 
   return {
     isConnected,

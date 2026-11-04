@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import type { JobsResult } from "../types/types";
 
-async function post<T>(endpoint: string, body: object): Promise<T> {
-  const response = await fetch(`/api/data/${endpoint}`, {
+async function post<T>(dataApi: string, endpoint: string, body: object): Promise<T> {
+  const response = await fetch(`/api/${dataApi}/${endpoint}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -13,7 +13,7 @@ async function post<T>(endpoint: string, body: object): Promise<T> {
 }
 
 // Selected commessa is "" for samples recorded without a job, so null means "none selected".
-export function useJobs(search: string, selected: string | null) {
+export function useJobs(dataApi: string, search: string, selected: string | null) {
   const [result, setResult] = useState<JobsResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -22,7 +22,7 @@ export function useJobs(search: string, selected: string | null) {
     let cancelled = false;
     const load = async () => {
       try {
-        const body = await post<JobsResult>("jobs", { search, commessa: selected ?? undefined });
+        const body = await post<JobsResult>(dataApi, "jobs", { search, commessa: selected ?? undefined });
         if (!cancelled) {
           setResult(body);
           setError(null);
@@ -39,25 +39,25 @@ export function useJobs(search: string, selected: string | null) {
       window.clearTimeout(first);
       window.clearInterval(interval);
     };
-  }, [search, selected, reloadKey]);
+  }, [dataApi, search, selected, reloadKey]);
 
   const deleteJob = useCallback(async (commessa: string, password: string) => {
-    await post("delete-job", { commessa, password });
+    await post(dataApi, "delete-job", { commessa, password });
     setReloadKey((key) => key + 1);
-  }, []);
+  }, [dataApi]);
 
   const resetJob = useCallback(async (commessa: string, password: string) => {
-    await post("reset-job", { commessa, password });
+    await post(dataApi, "reset-job", { commessa, password });
     setReloadKey((key) => key + 1);
-  }, []);
+  }, [dataApi]);
 
   // Errors are thrown so the edit dialog can show them.
   const editJob = useCallback(
-    async (commessa: string, changes: { newCommessa: string; ordine: string; qta: string }) => {
-      await post("edit-job", { commessa, ...changes });
+    async (commessa: string, changes: { newCommessa: string; ordine: string }) => {
+      await post(dataApi, "edit-job", { commessa, ...changes });
       setReloadKey((key) => key + 1);
     },
-    [],
+    [dataApi],
   );
 
   return { result, error, deleteJob, resetJob, editJob };

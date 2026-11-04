@@ -238,9 +238,9 @@ export function RangePicker({
     </div>
   );
 }
-export function AnalysisPanel() {
+export function AnalysisPanel({ dataApi }: { dataApi: string }) {
   const [selection, setSelection] = useState<TimeSelection>({ from: null, to: null });
-  const { timeline, error, clear } = useTimeline(selection);
+  const { timeline, error, clear } = useTimeline(dataApi, selection);
 
   const oldest = timeline?.storage.oldest ?? null;
   const newest = timeline?.storage.newest ?? null;

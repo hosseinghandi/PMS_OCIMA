@@ -10,6 +10,7 @@ type ConnectionPanelProps = {
   onPortNumberChange: (value: number) => void;
   onConnect: () => void;
   onDisconnect: () => void;
+  portLabel?: string;
 };
 
 const inputClass =
@@ -25,6 +26,7 @@ export function ConnectionPanel({
   onPortNumberChange,
   onConnect,
   onDisconnect,
+  portLabel = "Porta OPC UA",
 }: ConnectionPanelProps) {
   const locked = isConnected || reconnecting;
 
@@ -40,7 +42,7 @@ export function ConnectionPanel({
         placeholder="192.168.1.91"
       />
       <input
-        aria-label="Porta OPC UA"
+        aria-label={portLabel}
         type="number"
         value={portNumber}
         onChange={(event) => onPortNumberChange(Number(event.target.value))}

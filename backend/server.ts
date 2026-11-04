@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { ConnectionManager } from "./connection-manager.js";
 import { DataStore } from "./data-store.js";
 import { OPCUAMachineService } from "./machine-service.js";
+import { QgrindManager } from "./qgrind-service.js";
 
 const contentTypes: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
@@ -114,13 +115,15 @@ async function serveFile(
 export async function startServer(options: StartServerOptions = {}) {
   const host = options.host ?? "0.0.0.0";
   const port = options.port ?? 3010;
-  const store = new DataStore(
-    options.dataDirectory ??
-      process.env.DELTA_DATA_DIR ??
-      path.join(process.cwd(), "data"),
-  );
-  const machine = new ConnectionManager(new OPCUAMachineService(), store);
-  machine.start();
+  const dataDirectory =
+    options.dataDirectory ?? process.env.DELTA_DATA_DIR ?? path.join(process.cwd(), "data");
+  const deltaStore = new DataStore(dataDirectory);
+  const deltaMachine = new ConnectionManager(new OPCUAMachineService(), deltaStore);
+  deltaMachine.start();
+  // Each machine has its own link and its own data folder; the UI uses the same API shape for both.
+  const qgrindStore = new DataStore(path.join(dataDirectory, "qgrind"));
+  const qgrindMachine = new QgrindManager(qgrindStore);
+  qgrindMachine.start();
   const server = http.createServer(async (request, response) => {
     let url: URL;
     try {
@@ -158,7 +161,7 @@ export async function startServer(options: StartServerOptions = {}) {
     // or from another computer on the network.
     if (
       request.method !== "POST" ||
-      !(pathname.startsWith("/api/machine/") || pathname.startsWith("/api/data/"))
+      !/^\/api\/(machine|data|qgrind|qgrind-data)\//.test(pathname)
     ) {
       sendJson(response, 404, { message: "Endpoint not found." });
       return;
@@ -172,10 +175,16 @@ export async function startServer(options: StartServerOptions = {}) {
       }
       const input = body as Record<string, unknown>;
       let result;
+      const isQgrind = pathname.startsWith("/api/qgrind");
+      const machine = isQgrind ? qgrindMachine : deltaMachine;
+      const store = isQgrind ? qgrindStore : deltaStore;
+      const route = pathname
+        .replace("/api/qgrind-data/", "/api/data/")
+        .replace("/api/qgrind/", "/api/machine/");
 
       // Keep the network API aligned with the Electron bridge operations
       // that the renderer previously called directly.
-      switch (pathname) {
+      switch (route) {
         case "/api/machine/connect":
           result = await machine.connect(input.ip, input.port);
           break;
@@ -217,7 +226,7 @@ export async function startServer(options: StartServerOptions = {}) {
           result = {
             success: true,
             removed:
-              pathname === "/api/data/delete-job"
+              route === "/api/data/delete-job"
                 ? store.deleteJob(input.commessa)
                 : store.resetJob(input.commessa),
           };
@@ -273,8 +282,10 @@ export async function startServer(options: StartServerOptions = {}) {
       await new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
       });
-      await machine.stop();
-      store.close();
+      qgrindMachine.stop();
+      qgrindStore.close();
+      await deltaMachine.stop();
+      deltaStore.close();
     },
   };
 }
