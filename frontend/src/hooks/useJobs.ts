@@ -41,14 +41,24 @@ export function useJobs(search: string, selected: string | null) {
     };
   }, [search, selected, reloadKey]);
 
-  const deleteJob = useCallback(async (commessa: string) => {
-    try {
-      await post("delete-job", { commessa });
-      setReloadKey((key) => key + 1);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Errore.");
-    }
+  const deleteJob = useCallback(async (commessa: string, password: string) => {
+    await post("delete-job", { commessa, password });
+    setReloadKey((key) => key + 1);
   }, []);
 
-  return { result, error, deleteJob };
+  const resetJob = useCallback(async (commessa: string, password: string) => {
+    await post("reset-job", { commessa, password });
+    setReloadKey((key) => key + 1);
+  }, []);
+
+  // Errors are thrown so the edit dialog can show them.
+  const editJob = useCallback(
+    async (commessa: string, changes: { newCommessa: string; ordine: string; qta: string }) => {
+      await post("edit-job", { commessa, ...changes });
+      setReloadKey((key) => key + 1);
+    },
+    [],
+  );
+
+  return { result, error, deleteJob, resetJob, editJob };
 }

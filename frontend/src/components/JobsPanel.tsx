@@ -1,8 +1,8 @@
-﻿import { useState } from "react";
-import { ArrowLeft, ClipboardList, Search, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { ArrowLeft, ClipboardList, Pencil, RotateCcw, Search, Trash2 } from "lucide-react";
 import { useJobs } from "../hooks/useJobs";
 import { useTimeline } from "../hooks/useTimeline";
-import { RangeSlider, StateLineChart } from "./AnalysisPanel";
+import { RangePicker, StateLineChart } from "./AnalysisPanel";
 import type { JobEvent, JobSummary } from "../types/types";
 
 const NO_JOB = "Senza commessa";
@@ -90,19 +90,189 @@ function Stat({
   );
 }
 
+function EditJobDialog({
+  job,
+  existing,
+  onClose,
+  onSave,
+}: {
+  job: JobSummary;
+  existing: string[];
+  onClose: () => void;
+  onSave: (changes: { newCommessa: string; ordine: string; qta: string }) => Promise<void>;
+}) {
+  const [name, setName] = useState(job.commessa);
+  const [ordine, setOrdine] = useState(job.ordine);
+  const [qta, setQta] = useState(job.qtaRichiesta);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const trimmed = name.trim();
+  const merges = trimmed !== job.commessa && existing.includes(trimmed);
+  const field = "w-full bg-white border border-line rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 disabled:bg-canvas disabled:text-muted";
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!trimmed) return setError("Il nome della commessa non può essere vuoto.");
+    if (merges && !window.confirm(`La commessa "${trimmed}" esiste già: i dati verranno uniti. Continuare?`)) return;
+    setBusy(true);
+    try {
+      await onSave({ newCommessa: trimmed, ordine, qta });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Errore.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <form
+        onSubmit={(event) => void submit(event)}
+        onClick={(event) => event.stopPropagation()}
+        className="w-full max-w-md bg-white rounded-xl border border-line shadow-xl p-5 flex flex-col gap-3"
+      >
+        <h3 className="text-base font-bold">Modifica commessa</h3>
+        <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
+          Commessa
+          <input className={field} value={name} maxLength={64} disabled={job.live} onChange={(e) => setName(e.target.value)} />
+          {job.live && <span className="font-normal">Caricata sulla macchina: il nome non è modificabile.</span>}
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
+          Ordine
+          <input className={field} value={ordine} maxLength={64} onChange={(e) => setOrdine(e.target.value)} />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
+          Quantità richiesta
+          <input className={field} value={qta} maxLength={32} onChange={(e) => setQta(e.target.value)} />
+        </label>
+        {merges && <p className="text-xs text-amber-700">Esiste già una commessa con questo nome: i dati saranno uniti.</p>}
+        {error && <p className="text-xs text-red-700">{error}</p>}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:bg-canvas cursor-pointer">
+            Annulla
+          </button>
+          <button type="submit" disabled={busy} className="px-3 py-1.5 rounded-lg text-sm font-semibold bg-brand-500 text-white hover:bg-brand-600 disabled:opacity-60 cursor-pointer">
+            Salva
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function PasswordDialog({
+  title,
+  message,
+  confirmLabel,
+  onClose,
+  onConfirm,
+}: {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  onClose: () => void;
+  onConfirm: (password: string) => Promise<void>;
+}) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await onConfirm(password);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Errore.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <form
+        onSubmit={(event) => void submit(event)}
+        onClick={(event) => event.stopPropagation()}
+        className="w-full max-w-sm bg-white rounded-xl border border-line shadow-xl p-5 flex flex-col gap-3"
+      >
+        <h3 className="text-base font-bold">{title}</h3>
+        <p className="text-sm text-muted">{message}</p>
+        <input
+          type="password"
+          autoFocus
+          aria-label="Password"
+          placeholder="Password"
+          value={password}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            setError(null);
+          }}
+          className="w-full bg-white border border-line rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
+        />
+        {error && <p className="text-xs text-red-700">{error}</p>}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:bg-canvas cursor-pointer">
+            Annulla
+          </button>
+          <button type="submit" disabled={busy || !password} className="px-3 py-1.5 rounded-lg text-sm font-semibold bg-red-600 text-white hover:bg-red-700 disabled:opacity-60 cursor-pointer">
+            {confirmLabel}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 export function JobsPanel() {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
-  const { result, error, deleteJob } = useJobs(search, selected);
+  const { result, error, deleteJob, resetJob, editJob } = useJobs(search, selected);
+  const [editing, setEditing] = useState<JobSummary | null>(null);
+  const [protectedAction, setProtectedAction] = useState<{ kind: "delete" | "reset"; job: JobSummary } | null>(null);
   const [range, setRange] = useState<{ from: number | null; to: number | null }>({ from: null, to: null });
   const { timeline } = useTimeline({ from: null, to: null });
 
-  const handleDelete = (job: JobSummary) => {
-    if (window.confirm(`Eliminare tutti i dati della commessa "${label(job)}"?`)) {
-      void deleteJob(job.commessa);
-      if (selected === job.commessa) setSelected(null);
-    }
-  };
+  const passwordDialog = protectedAction && (
+    <PasswordDialog
+      key={`${protectedAction.kind}-${protectedAction.job.commessa}`}
+      title={protectedAction.kind === "delete" ? "Elimina commessa" : "Azzera valori"}
+      message={
+        protectedAction.kind === "delete"
+          ? `La commessa "${label(protectedAction.job)}" e tutti i suoi dati verranno eliminati. Inserire la password.`
+          : `I valori registrati per "${label(protectedAction.job)}" verranno azzerati; la commessa resta. Inserire la password.`
+      }
+      confirmLabel={protectedAction.kind === "delete" ? "Elimina" : "Azzera"}
+      onClose={() => setProtectedAction(null)}
+      onConfirm={async (password) => {
+        const { kind, job } = protectedAction;
+        if (kind === "delete") {
+          await deleteJob(job.commessa, password);
+          if (selected === job.commessa) setSelected(null);
+        } else {
+          await resetJob(job.commessa, password);
+        }
+        setProtectedAction(null);
+      }}
+    />
+  );
+
+  const dialog = (
+    <>
+      {passwordDialog}
+      {editing && (
+        <EditJobDialog
+          key={editing.commessa}
+          job={editing}
+          existing={(result?.jobs ?? []).map((job) => job.commessa)}
+          onClose={() => setEditing(null)}
+          onSave={async (changes) => {
+            await editJob(editing.commessa, changes);
+            if (selected === editing.commessa) setSelected(changes.newCommessa);
+            setEditing(null);
+          }}
+        />
+      )}
+    </>
+  );
 
   if (selected !== null) {
     const detail = result?.detail;
@@ -118,6 +288,7 @@ export function JobsPanel() {
       .map((seg) => ({ ...seg, from: Math.max(seg.from, jobStart), to: Math.min(seg.to, jobEnd) }));
     return (
       <section className="flex flex-col gap-3">
+      {dialog}
         <button
           type="button"
           onClick={() => {
@@ -146,30 +317,36 @@ export function JobsPanel() {
                   dal {fmtDate(summary.firstSeen)}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => handleDelete(summary)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-red-600 hover:bg-red-50 cursor-pointer"
-              >
-                <Trash2 size={15} /> Elimina
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditing(summary)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-brand-700 hover:bg-brand-50 cursor-pointer"
+                >
+                  <Pencil size={15} /> Modifica
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProtectedAction({ kind: "reset", job: summary })}
+                  title="Azzera i valori registrati (la commessa resta)"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                >
+                  <RotateCcw size={15} /> Azzera
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Stat highlight title="Tempo totale macchina attiva" value={formatDuration(summary.workMs)} />
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <Stat highlight title="Tempo macchina attiva" value={formatDuration(summary.workMs)} />
               <Stat
                 title="Allarmi"
                 value={fmtNumber(summary.alarms)}
                 sub={summary.alarmMs ? `in allarme per ${formatDuration(summary.alarmMs)}` : "nessun tempo in allarme"}
                 tone={summary.currentAlarm ? "alarm" : undefined}
               />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
               <Stat title="Cicli completati" value={fmtNumber(summary.cycles)} />
               <Stat title="Ciclo medio" value={formatDuration(summary.avgCycleMs)} />
             </div>
-
             <div className="flex flex-col gap-3 h-[calc(100vh-27rem)] min-h-[240px]">
             <div className="grid grid-cols-1 lg:grid-cols-5 gap-3 flex-[3] min-h-0">
               <div className="lg:col-span-3 min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-3">
@@ -241,13 +418,15 @@ export function JobsPanel() {
                   Lavoro per commessa
                 </h3>
                 {jobSpan && (
-                  <RangeSlider
+                  <RangePicker
                     min={jobSpan.min}
                     max={jobSpan.max}
                     start={jobStart}
                     end={jobEnd}
+                    live={summary.live && range.to === null}
                     onStart={(v) => setRange((r) => ({ ...r, from: Math.min(v, jobEnd - 5000) }))}
-                    onEnd={(v) => setRange((r) => ({ ...r, to: Math.max(v, jobStart + 5000) }))}
+                    onEnd={(v) => setRange((r) => ({ ...r, to: v >= jobSpan.max - 2000 ? null : Math.max(v, jobStart + 5000) }))}
+                    onReset={range.from !== null || range.to !== null ? () => setRange({ from: null, to: null }) : undefined}
                   />
                 )}
               </div>
@@ -268,6 +447,7 @@ export function JobsPanel() {
 
   return (
     <section className="flex flex-col gap-3">
+      {dialog}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="w-9 h-9 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center">
@@ -315,7 +495,7 @@ export function JobsPanel() {
                 <th className="px-3 py-2 text-right font-semibold">Tempo attivo</th>
                 <th className="px-3 py-2 text-right font-semibold">Ciclo medio</th>
                 <th className="px-3 py-2 text-right font-semibold">Ultima attività</th>
-                <th className="px-2 py-2 w-10" />
+                <th className="px-2 py-2 w-20" />
               </tr>
             </thead>
             <tbody>
@@ -338,14 +518,26 @@ export function JobsPanel() {
                   </td>
                   <td className="px-3 py-2 text-right font-mono">{formatDuration(job.avgCycleMs)}</td>
                   <td className="px-3 py-2 text-right text-muted">{fmtDate(job.lastSeen)}</td>
-                  <td className="px-2 py-2 text-right">
+                  <td className="px-2 py-2 text-right whitespace-nowrap">
+                    <button
+                      type="button"
+                      title="Modifica commessa"
+                      aria-label={`Modifica ${label(job)}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setEditing(job);
+                      }}
+                      className="p-1.5 rounded-md text-muted hover:text-brand-700 hover:bg-brand-50 cursor-pointer"
+                    >
+                      <Pencil size={15} />
+                    </button>
                     <button
                       type="button"
                       title="Elimina commessa"
                       aria-label={`Elimina ${label(job)}`}
                       onClick={(event) => {
                         event.stopPropagation();
-                        handleDelete(job);
+                        setProtectedAction({ kind: "delete", job });
                       }}
                       className="p-1.5 rounded-md text-muted hover:text-red-600 hover:bg-red-50 cursor-pointer"
                     >

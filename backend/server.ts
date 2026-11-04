@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
@@ -22,6 +23,13 @@ type StartServerOptions = {
   staticDirectory?: string;
   dataDirectory?: string;
 };
+
+function passwordMatches(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const expected = Buffer.from(process.env.DELTA_DELETE_PASSWORD ?? "ocima2026");
+  const given = Buffer.from(value);
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+}
 
 function sendJson(
   response: http.ServerResponse,
@@ -199,9 +207,31 @@ export async function startServer(options: StartServerOptions = {}) {
             }),
           };
           break;
-        case "/api/data/delete-job": {
+        case "/api/data/delete-job":
+        case "/api/data/reset-job": {
           if (typeof input.commessa !== "string") throw new Error("Commessa non valida.");
-          result = { success: true, removed: store.deleteJob(input.commessa) };
+          if (!passwordMatches(input.password)) {
+            sendJson(response, 403, { success: false, message: "Password errata." });
+            return;
+          }
+          result = {
+            success: true,
+            removed:
+              pathname === "/api/data/delete-job"
+                ? store.deleteJob(input.commessa)
+                : store.resetJob(input.commessa),
+          };
+          break;
+        }
+        case "/api/data/edit-job": {
+          if (typeof input.commessa !== "string") throw new Error("Commessa non valida.");
+          const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+          store.editJob(input.commessa, {
+            commessa: text(input.newCommessa),
+            ordine: text(input.ordine),
+            qta: text(input.qta),
+          });
+          result = { success: true };
           break;
         }
         case "/api/data/location":

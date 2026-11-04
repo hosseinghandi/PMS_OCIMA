@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, Trash2 } from "lucide-react";
+import { BarChart3, RotateCcw } from "lucide-react";
 import { useTimeline, type TimeSelection } from "../hooks/useTimeline";
 import type { MachineState, StateSegment } from "../types/types";
 
 const NO_JOB = "Senza commessa";
 const MIN_WINDOW_MS = 60_000;
 const STATE_COLOR: Record<MachineState, string> = { run: "#00a352", stop: "#cbd5e1", alarm: "#dc2626" };
-const STATE_LABEL: Record<MachineState, string> = { run: "RUN", stop: "STOP", alarm: "ERRORE" };
+const STATE_LABEL: Record<MachineState, string> = { run: "RUN", stop: "OFF", alarm: "ERRORE" };
 
 const fmtTime = (t: number) => new Date(t).toLocaleString("it-IT");
 const fmtMb = (bytes: number) => (bytes / 1024 / 1024).toFixed(2);
@@ -88,11 +88,20 @@ export function StateLineChart({ states, start, end }: { states: StateSegment[];
   const span = Math.max(1, end - start);
   const x = (t: number) => LEFT + ((t - start) / span) * (w - LEFT - RIGHT);
   const y = (level: number) => PAD_T + (1 - level / 2) * plotH;
+  // Active data (run / alarm) is drawn as lines; periods with the machine off are shown apart.
   const runs: StateSegment[][] = [];
+  const offs: StateSegment[] = [];
+  let open = false;
   for (const seg of states) {
+    if (seg.state === "stop") {
+      offs.push(seg);
+      open = false;
+      continue;
+    }
     const last = runs[runs.length - 1];
-    if (last && seg.from - last[last.length - 1].to < 2000) last.push(seg);
+    if (open && last && seg.from - last[last.length - 1].to < 2000) last.push(seg);
     else runs.push([seg]);
+    open = true;
   }
   return (
     <div ref={box} className="h-full w-full min-h-0">
@@ -102,7 +111,27 @@ export function StateLineChart({ states, start, end }: { states: StateSegment[];
             <stop offset="0%" stopColor="#00a352" stopOpacity="0.25" />
             <stop offset="100%" stopColor="#00a352" stopOpacity="0" />
           </linearGradient>
+          <pattern id="offHatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="8" height="8" fill="#f1f5f9" />
+            <line x1="0" y1="0" x2="0" y2="8" stroke="#cbd5e1" strokeWidth="2" />
+          </pattern>
         </defs>
+        {offs.map((s, i) => {
+          const x1 = Math.max(LEFT, x(s.from));
+          const x2 = Math.min(w - RIGHT, x(s.to));
+          if (x2 <= x1) return null;
+          return (
+            <g key={`o${i}`}>
+              <rect x={x1} y={PAD_T} width={x2 - x1} height={plotH} fill="url(#offHatch)" opacity={0.8} />
+              <line x1={x1} x2={x2} y1={y(0)} y2={y(0)} stroke="#64748b" strokeWidth={2} strokeDasharray="6 4" />
+              {x2 - x1 > 110 && (
+                <text x={(x1 + x2) / 2} y={y(1) + 4} textAnchor="middle" fontSize="12" fontWeight={700} className="fill-slate-500">
+                  {`MACCHINA SPENTA \u00b7 ${fmtDuration(s.to - s.from)}`}
+                </text>
+              )}
+            </g>
+          );
+        })}
         {[0, 1, 2].map((level) => (
           <g key={level}>
             <line x1={LEFT} x2={w - RIGHT} y1={y(level)} y2={y(level)} stroke="#e5e9e6" />
@@ -125,8 +154,7 @@ export function StateLineChart({ states, start, end }: { states: StateSegment[];
               <path d={d} fill="none" stroke="#00a352" strokeWidth={2} strokeLinejoin="round" />
             </g>
           );
-        })}
-        {states.map((s, i) => (
+        })}        {states.map((s, i) => (
           <rect key={i} x={x(s.from)} y={PAD_T} width={Math.max(2, x(s.to) - x(s.from))} height={plotH} fill="transparent">
             <title>
               {`${STATE_LABEL[s.state]}${s.state === "alarm" ? ` #${s.code}` : ""} \u00b7 ${s.job || NO_JOB}\n${fmtTime(s.from)} \u2192 ${fmtTime(s.to)} (${fmtDuration(s.to - s.from)})`}
@@ -143,40 +171,73 @@ export function StateLineChart({ states, start, end }: { states: StateSegment[];
   );
 }
 
-// Compact dual-handle slider used beside card titles.
-export function RangeSlider({
+const pad = (n: number) => String(n).padStart(2, "0");
+function toInput(t: number): string {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+// Date-time field that keeps what is being typed while the live data refreshes underneath.
+function DateTimeField({ label, value, min, max, onCommit }: { label: string; value: number; min: number; max: number; onCommit: (t: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <label className="flex items-center gap-2 text-[11px] font-semibold text-muted">
+      {label}
+      <input
+        type="datetime-local"
+        step={1}
+        min={toInput(min)}
+        max={toInput(max)}
+        value={draft ?? toInput(value)}
+        onFocus={() => setDraft(toInput(value))}
+        onBlur={() => setDraft(null)}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          const t = new Date(e.target.value).getTime();
+          if (Number.isFinite(t)) onCommit(Math.min(max, Math.max(min, t)));
+        }}
+        className="bg-white border border-line rounded-md px-2 py-1 font-mono text-xs text-ink focus:outline-none focus:border-brand-500"
+      />
+    </label>
+  );
+}
+
+// Selection of the period to analyse, with the span for which data exists.
+export function RangePicker({
   min,
   max,
   start,
   end,
+  live,
   onStart,
   onEnd,
+  onReset,
 }: {
   min: number;
   max: number;
   start: number;
   end: number;
-  onStart: (v: number) => void;
-  onEnd: (v: number) => void;
+  live?: boolean;
+  onStart: (t: number) => void;
+  onEnd: (t: number) => void;
+  onReset?: () => void;
 }) {
-  const pct = (t: number) => (max > min ? ((t - min) / (max - min)) * 100 : 0);
   return (
-    <div className="flex items-center gap-3 min-w-0 flex-1 justify-end">
-      <span className="font-mono text-[11px] font-semibold whitespace-nowrap">{fmtTime(start)}</span>
-      <div className="dual-range relative h-6 flex-1 max-w-md">
-        <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-1.5 rounded-full bg-canvas" />
-        <div
-          className="absolute top-1/2 -translate-y-1/2 h-1.5 rounded-full bg-brand-500/60"
-          style={{ left: `${pct(start)}%`, width: `${Math.max(0, pct(end) - pct(start))}%` }}
-        />
-        <input type="range" min={min} max={max} step={1000} value={start} onChange={(e) => onStart(Number(e.target.value))} aria-label="Inizio intervallo" />
-        <input type="range" min={min} max={max} step={1000} value={end} onChange={(e) => onEnd(Number(e.target.value))} aria-label="Fine intervallo" />
-      </div>
-      <span className="font-mono text-[11px] font-semibold whitespace-nowrap">{fmtTime(end)}</span>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0 flex-1 justify-end">
+      <span className="text-[11px] text-muted">
+        Dati disponibili dal <b className="font-mono text-ink">{fmtTime(min)}</b> al{" "}
+        <b className="font-mono text-ink">{live ? "adesso" : fmtTime(max)}</b>
+      </span>
+      <DateTimeField label="Dal" value={start} min={min} max={max} onCommit={onStart} />
+      <DateTimeField label="Al" value={end} min={min} max={max} onCommit={onEnd} />
+      {onReset && (
+        <button type="button" onClick={onReset} className="text-[11px] font-semibold text-brand-600 hover:underline cursor-pointer">
+          Mostra tutto
+        </button>
+      )}
     </div>
   );
 }
-
 export function AnalysisPanel() {
   const [selection, setSelection] = useState<TimeSelection>({ from: null, to: null });
   const { timeline, error, clear } = useTimeline(selection);
@@ -206,13 +267,12 @@ export function AnalysisPanel() {
     setSelection((cur) => ({ ...cur, to: newest !== null && next >= newest - 2000 ? null : next }));
   };
 
-  const pct = (t: number) => (hasData ? ((t - oldest) / (newest - oldest)) * 100 : 0);
   const storage = timeline?.storage;
   const usedPercent = storage ? Math.min(100, (storage.usedBytes / storage.maxBytes) * 100) : 0;
   const filtered = selection.from !== null || selection.to !== null;
 
   return (
-    <section className="flex flex-col gap-3 h-[calc(100vh-8.5rem)] min-h-[420px]">
+    <section className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center">
@@ -225,13 +285,13 @@ export function AnalysisPanel() {
         </div>
         <button
           type="button"
-          title="Elimina dati"
+          title="Azzera dati"
           onClick={() => {
-            if (window.confirm("Eliminare tutti i dati registrati?")) void clear();
+            if (window.confirm("Azzerare tutti i dati registrati?")) void clear();
           }}
-          className="p-2 rounded-lg border border-line bg-white text-muted hover:text-red-600 hover:bg-red-50 cursor-pointer"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-red-600 hover:bg-red-50 cursor-pointer"
         >
-          <Trash2 size={15} />
+          <RotateCcw size={15} /> Azzera dati
         </button>
       </div>
 
@@ -244,56 +304,23 @@ export function AnalysisPanel() {
       ) : (
         <>
           <div className={`${card} px-4 py-3`}>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-mono font-semibold">{fmtTime(start)}</span>
-              <span className="text-muted">Intervallo: {fmtDuration(end - start)}</span>
-              <span className="font-mono font-semibold">{selection.to === null ? "Adesso (live)" : fmtTime(end)}</span>
-            </div>
-            <div className="dual-range relative h-6 mt-1">
-              <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-1.5 rounded-full bg-canvas" />
-              <div
-                className="absolute top-1/2 -translate-y-1/2 h-1.5 rounded-full bg-brand-500/60"
-                style={{ left: `${pct(start)}%`, width: `${Math.max(0, pct(end) - pct(start))}%` }}
-              />
-              <input
-                type="range"
-                min={oldest}
-                max={newest}
-                step={1000}
-                value={start}
-                onChange={(event) => setStart(Number(event.target.value))}
-                aria-label="Inizio intervallo"
-              />
-              <input
-                type="range"
-                min={oldest}
-                max={newest}
-                step={1000}
-                value={end}
-                onChange={(event) => setEnd(Number(event.target.value))}
-                aria-label="Fine intervallo"
-              />
-            </div>
-            <div className="flex items-center justify-between text-[11px] text-muted">
-              <span>{fmtTime(oldest)}</span>
-              {filtered && (
-                <button
-                  type="button"
-                  onClick={() => setSelection({ from: null, to: null })}
-                  className="font-semibold text-brand-600 hover:underline cursor-pointer"
-                >
-                  Mostra tutto
-                </button>
-              )}
-              <span>{fmtTime(newest)}</span>
-            </div>
+            <RangePicker
+              min={oldest}
+              max={newest}
+              start={start}
+              end={end}
+              live={selection.to === null}
+              onStart={setStart}
+              onEnd={setEnd}
+              onReset={filtered ? () => setSelection({ from: null, to: null }) : undefined}
+            />
+            <p className="mt-1 text-right text-[11px] text-muted">Intervallo mostrato: {fmtDuration(end - start)}</p>
           </div>
-
-          <div className={`${card} p-4 min-h-0 flex-1 flex flex-col`}>
+          <div className={`${card} p-4 shrink-0 h-[clamp(220px,34vh,320px)] flex flex-col`}>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2 shrink-0">
               <h3 className="text-xs font-bold uppercase tracking-wide text-muted">Stato macchina</h3>
               <div className="flex items-center gap-4 text-xs">
-                {(["run", "stop", "alarm"] as const).map((state) => (
+                {(["run", "alarm", "stop"] as const).map((state) => (
                   <span key={state} className="flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-sm" style={{ background: STATE_COLOR[state] }} />
                     <span className="font-semibold">{STATE_LABEL[state]}</span>

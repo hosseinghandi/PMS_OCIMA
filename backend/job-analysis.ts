@@ -2,8 +2,8 @@ import type { Row } from "./data-store.js";
 
 const MAX_GAP_MS = 90_000;
 const MAX_CYCLE_MS = 6 * 60 * 60 * 1000;
-const MAX_CYCLES_LISTED = 300;
-const MAX_EVENTS_LISTED = 200;
+const MAX_CYCLES_LISTED = 1000;
+const MAX_EVENTS_LISTED = 500;
 
 export type JobInfo = { commessa: string; numeroOrdine: string; quantitaRichiesta: string };
 export type JobMeta = Record<string, { ordine: string; qta: string; lastSeen: number }>;
@@ -147,11 +147,9 @@ export function analyzeJobs(
     }
 
     // A cycle runs from the rising edge of "inizio ciclo" (or the machine starting, when the
-    // machine gives no start signal) to the next rising edge of "fine ciclo".
-    if ((!prev.i && cur.i) || (g.cycleStart === null && !prev.s && cur.s)) {
-      g.cycleStart = cur.t;
-      pushEvent(g, { t: cur.t, type: "cycle-start" });
-    }
+    // machine gives no start signal) to the next rising edge of "fine ciclo". The end is
+    // handled first so a start and an end seen in the same sample close the old cycle
+    // and open the next one.
     if (!prev.f && cur.f) {
       g.summary.cycles++;
       pushEvent(g, { t: cur.t, type: "cycle-end" });
@@ -170,9 +168,18 @@ export function analyzeJobs(
         g.cycleStart = null;
       }
     }
+    const started = !prev.s && cur.s;
+    const stale = g.cycleStart !== null && cur.t - g.cycleStart > MAX_CYCLE_MS;
+    if ((!prev.i && cur.i) || (started && !cur.f && (g.cycleStart === null || stale))) {
+      g.cycleStart = cur.t;
+      pushEvent(g, { t: cur.t, type: "cycle-start" });
+    }
   }
-
   const last = rows[rows.length - 1];
+  // A commessa with saved details but no samples (e.g. just reset) still exists, with zeroed values.
+  for (const [key, info] of Object.entries(meta)) {
+    if (!groups.has(key)) group({ t: info.lastSeen, j: key } as Row);
+  }
   const endT = last?.t ?? 0;
   const liveGroup = liveJob !== null && last ? groups.get(last.j ?? "") : undefined;
   if (liveGroup && last && (last.j ?? "") === liveJob) {
@@ -204,7 +211,7 @@ export function analyzeJobs(
     if (g) {
       const cycles = [...g.cycleList].reverse();
       // The cycle in progress is shown right away, with its duration growing live.
-      if (g.summary.live && g.cycleStart !== null && endT - g.cycleStart <= MAX_CYCLE_MS) {
+      if (g.summary.live && g.summary.running && g.cycleStart !== null && endT - g.cycleStart <= MAX_CYCLE_MS) {
         cycles.unshift({
           start: g.cycleStart,
           end: endT,

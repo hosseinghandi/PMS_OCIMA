@@ -1,7 +1,8 @@
 import { DataStore, type MachineSnapshot } from "./data-store.js";
 import { OPCUAMachineService } from "./machine-service.js";
 
-const POLL_MS = 1000;
+// Fast polling so short "inizio/fine ciclo" pulses are not missed; unchanged samples are not stored.
+const POLL_MS = 250;
 const RETRY_MS = 5000;
 const MAX_READ_FAILURES = 3;
 

@@ -70,8 +70,13 @@ function toRow(data: MachineSnapshot, t: number, job: string): Row {
     a: data.allarme,
     i: data.inizioCiclo ? 1 : 0,
     f: data.fineCiclo ? 1 : 0,
-    j: data.stato && job ? job : undefined,
+    j: job || undefined,
   };
+}
+
+// The machine counts as working while it runs, is in alarm or signals a cycle edge.
+function isActive(row: Row): boolean {
+  return row.s === 1 || row.a !== 0 || row.i === 1 || row.f === 1;
 }
 
 function sameValues(a: Row, b: Row): boolean {
@@ -93,7 +98,11 @@ export class DataStore {
   private settingsPath = "";
   private jobsPath = "";
   private jobMeta: JobMeta = {};
+  // The machine always works on a commessa: the last one it reported stays current.
   private activeJob = "";
+  private lastReported: string | null = null;
+  // Machine report of a commessa the user deleted; it is ignored until the machine reports another.
+  private dismissed: string | null = null;
   private pending: Row[] = [];
   private lastRow: Row | null = null;
   // Time of the latest poll, even when nothing changed and no row was written.
@@ -166,6 +175,10 @@ export class DataStore {
     this.settingsPath = path.join(directory, "settings.json");
     this.jobsPath = path.join(directory, "jobs.json");
     this.jobMeta = this.readJobMeta();
+    this.lastReported = null;
+    // After a restart, carry on with the commessa that was current before.
+    this.activeJob =
+      Object.keys(this.jobMeta).sort((a, b) => this.jobMeta[b].lastSeen - this.jobMeta[a].lastSeen)[0] ?? "";
     this.sampleBytes = fs.existsSync(this.samplesPath)
       ? fs.statSync(this.samplesPath).size
       : 0;
@@ -180,26 +193,37 @@ export class DataStore {
     }
   }
 
-  /** Records which job the machine is currently running; later samples are tagged with it. */
+  /**
+   * Records which commessa the machine has loaded; later samples are tagged with it.
+   * An empty value keeps the previous commessa, so samples are never left without one.
+   */
   setActiveJob(job: JobInfo | null): void {
     const commessa = job?.commessa.trim().slice(0, 64) ?? "";
-    if (!job || !commessa) {
-      this.activeJob = "";
-      return;
-    }
-    this.activeJob = commessa;
+    if (!job || !commessa) return;
     const ordine = job.numeroOrdine.trim().slice(0, 64);
     const qta = job.quantitaRichiesta.trim().slice(0, 32);
-    const known = this.jobMeta[commessa];
-    if (known && known.ordine === ordine && known.qta === qta) return;
+    const key = `${commessa}\u0000${ordine}\u0000${qta}`;
+    if (key === this.lastReported) return;
+    const first = this.lastReported === null;
+    this.lastReported = key;
+    if (key === this.dismissed) return;
+    this.dismissed = null;
+    // After a restart the stored details win: they may have been edited by the user.
+    if (first && commessa === this.activeJob && this.jobMeta[commessa]) return;
+    this.activeJob = commessa;
     this.jobMeta[commessa] = { ordine, qta, lastSeen: Date.now() };
     const keys = Object.keys(this.jobMeta);
     if (keys.length > 1000) {
       keys
+        .filter((name) => name !== commessa)
         .sort((a, b) => this.jobMeta[a].lastSeen - this.jobMeta[b].lastSeen)
         .slice(0, keys.length - 1000)
-        .forEach((key) => delete this.jobMeta[key]);
+        .forEach((name) => delete this.jobMeta[name]);
     }
+    this.saveJobMeta();
+  }
+
+  private saveJobMeta(): void {
     try {
       fs.writeFileSync(this.jobsPath, JSON.stringify(this.jobMeta), "utf8");
     } catch (error) {
@@ -212,31 +236,82 @@ export class DataStore {
     return analyzeJobs(rows, this.jobMeta, query, live ? (rows[rows.length - 1].j ?? "") : null);
   }
 
-  /** Removes every sample (and the saved details) of one commessa; "" targets samples without a job. */
+  private rewriteRows(kept: Row[]): void {
+    const text = kept.map((row) => JSON.stringify(row)).join("\n") + (kept.length ? "\n" : "");
+    const tmp = `${this.samplesPath}.tmp`;
+    fs.writeFileSync(tmp, text, "utf8");
+    fs.renameSync(tmp, this.samplesPath);
+    this.sampleBytes = Buffer.byteLength(text);
+    this.rowsCache = kept;
+  }
+
+  /** Removes a commessa completely: its samples and its saved details. */
   deleteJob(commessa: string): number {
+    const removed = this.removeSamples(commessa);
+    if (commessa in this.jobMeta) {
+      delete this.jobMeta[commessa];
+      this.saveJobMeta();
+    }
+    if (commessa === this.activeJob) {
+      // The machine may still report this commessa: ignore it until a different one is loaded.
+      this.dismissed = this.lastReported;
+      this.activeJob = "";
+    }
+    return removed;
+  }
+
+  /** Clears the recorded values of a commessa but keeps the commessa itself. */
+  resetJob(commessa: string): number {
+    const removed = this.removeSamples(commessa);
+    const known = this.jobMeta[commessa];
+    if (known) {
+      known.lastSeen = Date.now();
+      this.saveJobMeta();
+    }
+    return removed;
+  }
+
+  private removeSamples(commessa: string): number {
     this.flush();
     const rows = this.readRows();
     const kept = rows.filter((row) => (row.j ?? "") !== commessa);
     const removed = rows.length - kept.length;
-    if (removed) {
-      const text = kept.map((row) => JSON.stringify(row)).join("\n") + (kept.length ? "\n" : "");
-      const tmp = `${this.samplesPath}.tmp`;
-      fs.writeFileSync(tmp, text, "utf8");
-      fs.renameSync(tmp, this.samplesPath);
-      this.sampleBytes = Buffer.byteLength(text);
-      this.rowsCache = kept;
-    }
-    if (commessa in this.jobMeta) {
-      delete this.jobMeta[commessa];
-      try {
-        fs.writeFileSync(this.jobsPath, JSON.stringify(this.jobMeta), "utf8");
-      } catch (error) {
-        console.error("Could not save job details:", error);
-      }
-    }
+    if (removed) this.rewriteRows(kept);
     // The next poll writes a fresh row so the live view carries on from here.
     this.lastRow = null;
     return removed;
+  }
+
+  /**
+   * Changes the details of a commessa. Renaming moves its samples under the new name;
+   * if that name already exists the two are merged. The commessa currently loaded on the
+   * machine keeps its name, because the machine would keep reporting the old one.
+   */
+  editJob(commessa: string, changes: { commessa?: string; ordine?: string; qta?: string }): void {
+    const name = (changes.commessa ?? commessa).trim().slice(0, 64);
+    if (!name) throw new Error("Il nome della commessa non può essere vuoto.");
+    const old = this.jobMeta[commessa];
+    const target = this.jobMeta[name];
+    const ordine = (changes.ordine ?? old?.ordine ?? "").trim().slice(0, 64);
+    const qta = (changes.qta ?? old?.qta ?? "").trim().slice(0, 32);
+    const renamed = name !== commessa;
+    if (renamed && commessa === this.activeJob) {
+      throw new Error("La commessa è caricata sulla macchina: il nome non può essere cambiato.");
+    }
+    if (renamed) {
+      this.flush();
+      const rows = this.readRows();
+      if (!rows.some((row) => row.j === commessa) && !old) throw new Error("Commessa non trovata.");
+      this.rewriteRows(rows.map((row) => (row.j === commessa ? { ...row, j: name } : row)));
+      delete this.jobMeta[commessa];
+      this.lastRow = null;
+    }
+    this.jobMeta[name] = {
+      ordine,
+      qta,
+      lastSeen: Math.max(old?.lastSeen ?? 0, target?.lastSeen ?? 0, 1),
+    };
+    this.saveJobMeta();
   }
 
   /**
@@ -302,8 +377,24 @@ export class DataStore {
 
   record(data: MachineSnapshot, now = Date.now()): void {
     this.lastTick = now;
+    // Without a known commessa a sample cannot be attributed to anything.
+    if (!this.activeJob) return;
     const row = toRow(data, now, this.activeJob);
-    if (
+
+    if (!isActive(row)) {
+      // Machine off: nothing is saved, except the single row that closes the work period
+      // (or marks a new commessa) so the end of the activity is never lost.
+      let last = this.lastRow;
+      if (!last) {
+        const rows = this.readRows();
+        last = rows[rows.length - 1] ?? null;
+      }
+      if (!last) return;
+      if (!isActive(last) && last.j === row.j) {
+        this.lastRow = last;
+        return;
+      }
+    } else if (
       this.lastRow &&
       sameValues(this.lastRow, row) &&
       now - this.lastRow.t < HEARTBEAT_MS
@@ -351,6 +442,7 @@ export class DataStore {
     fs.rmSync(this.samplesPath, { force: true });
     fs.rmSync(this.jobsPath, { force: true });
     this.jobMeta = {};
+    this.lastReported = null;
     this.sampleBytes = 0;
   }
 
@@ -378,8 +470,19 @@ export class DataStore {
         // Skip a damaged line (e.g. after an unclean shutdown).
       }
     }
-    this.rowsCache = rows;
-    return rows;
+    // Older recordings left samples without a commessa while the machine was stopped:
+    // they belong to the commessa that was current at that moment.
+    let current: string | undefined;
+    for (const row of rows) {
+      if (row.j) current = row.j;
+      else if (current) row.j = current;
+    }
+    const firstJob = rows.find((row) => row.j)?.j;
+    const normalized = firstJob
+      ? rows.map((row) => (row.j ? row : { ...row, j: firstJob }))
+      : [];
+    this.rowsCache = normalized;
+    return normalized;
   }
 
   /**
@@ -400,7 +503,8 @@ export class DataStore {
     for (let i = 1; i < all.length; i++) {
       const prev = all[i - 1];
       const cur = all[i];
-      if (cur.t - prev.t > MAX_GAP_MS || cur.t <= lo || prev.t >= hi) continue;
+      // After a "machine off" row the silence is the machine being off, however long it lasts.
+      if ((cur.t - prev.t > MAX_GAP_MS && isActive(prev)) || cur.t <= lo || prev.t >= hi) continue;
       const start = Math.max(prev.t, lo);
       const end = Math.min(cur.t, hi);
       if (end <= start) continue;
