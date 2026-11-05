@@ -231,9 +231,13 @@ export class DataStore {
     }
   }
 
-  jobs(query: { search?: string; commessa?: string } = {}): JobsResult {
+  jobs(query: { search?: string; commessa?: string; from?: number; to?: number } = {}): JobsResult {
     const { rows, live } = this.liveRows();
-    return analyzeJobs(rows, this.jobMeta, query, live ? (rows[rows.length - 1].j ?? "") : null);
+    const lo = query.from ?? -Infinity;
+    const hi = query.to ?? Infinity;
+    const inRange = lo === -Infinity && hi === Infinity ? rows : rows.filter((row) => row.t >= lo && row.t <= hi);
+    const liveJob = live && inRange.length && inRange[inRange.length - 1] === rows[rows.length - 1] ? (rows[rows.length - 1].j ?? "") : null;
+    return analyzeJobs(inRange, this.jobMeta, query, liveJob);
   }
 
   private rewriteRows(kept: Row[]): void {
@@ -284,8 +288,8 @@ export class DataStore {
 
   /**
    * Changes the details of a commessa. Renaming moves its samples under the new name;
-   * if that name already exists the two are merged. The commessa currently loaded on the
-   * machine keeps its name, because the machine would keep reporting the old one.
+   * if that name already exists the two are merged. The commessa loaded on the machine can
+   * be renamed too: later samples are tagged with the new name.
    */
   editJob(commessa: string, changes: { commessa?: string; ordine?: string; qta?: string }): void {
     const name = (changes.commessa ?? commessa).trim().slice(0, 64);
@@ -295,9 +299,6 @@ export class DataStore {
     const ordine = (changes.ordine ?? old?.ordine ?? "").trim().slice(0, 64);
     const qta = (changes.qta ?? old?.qta ?? "").trim().slice(0, 32);
     const renamed = name !== commessa;
-    if (renamed && commessa === this.activeJob) {
-      throw new Error("La commessa è caricata sulla macchina: il nome non può essere cambiato.");
-    }
     if (renamed) {
       this.flush();
       const rows = this.readRows();
@@ -305,6 +306,8 @@ export class DataStore {
       this.rewriteRows(rows.map((row) => (row.j === commessa ? { ...row, j: name } : row)));
       delete this.jobMeta[commessa];
       this.lastRow = null;
+      // New samples of the loaded commessa carry on under the new name.
+      if (commessa === this.activeJob) this.activeJob = name;
     }
     this.jobMeta[name] = {
       ordine,

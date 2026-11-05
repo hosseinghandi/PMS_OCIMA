@@ -27,7 +27,7 @@ export type MachineConfig = {
 export const machines: MachineConfig[] = [
   {
     id: "delta",
-    label: "Delta Mini 15D",
+    label: "Rettificatrice tangenziale Delta Mini 15 Diastep",
     subtitle: "Interfaccia OPC UA ABB NextMove ESB2",
     api: "machine",
     dataApi: "data",
@@ -40,8 +40,8 @@ export const machines: MachineConfig[] = [
   },
   {
     id: "qgrind",
-    label: "Q-Grind",
-    subtitle: "Interfaccia MTConnect Q-Grind",
+    label: "Rettificatrice cilindrica universale Qgrind U-600",
+    subtitle: "Interfaccia MTConnect Qgrind U-600",
     api: "qgrind",
     dataApi: "qgrind-data",
     defaultIp: "192.168.200.10",

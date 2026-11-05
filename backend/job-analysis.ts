@@ -147,30 +147,27 @@ export function analyzeJobs(
     }
 
     // A cycle runs from the rising edge of "inizio ciclo" (or the machine starting, when the
-    // machine gives no start signal) to the next rising edge of "fine ciclo". The end is
-    // handled first so a start and an end seen in the same sample close the old cycle
-    // and open the next one.
-    if (!prev.f && cur.f) {
+    // machine gives no start signal) to the machine stopping. "Fine ciclo" is only logged as a
+    // machine-state event; it does not end a cycle.
+    if (!prev.f && cur.f) pushEvent(g, { t: cur.t, type: "cycle-end" });
+    if (prev.s && !cur.s && g.cycleStart !== null) {
       g.summary.cycles++;
-      pushEvent(g, { t: cur.t, type: "cycle-end" });
-      if (g.cycleStart !== null) {
-        const durationMs = cur.t - g.cycleStart;
-        if (durationMs > 0 && durationMs <= MAX_CYCLE_MS) {
-          g.cycleMsTotal += durationMs;
-          g.cycleCount++;
-          g.summary.minCycleMs =
-            g.summary.minCycleMs === null ? durationMs : Math.min(g.summary.minCycleMs, durationMs);
-          g.summary.maxCycleMs =
-            g.summary.maxCycleMs === null ? durationMs : Math.max(g.summary.maxCycleMs, durationMs);
-          g.cycleList.push({ start: g.cycleStart, end: cur.t, durationMs });
-          if (g.cycleList.length > MAX_CYCLES_LISTED) g.cycleList.shift();
-        }
-        g.cycleStart = null;
+      const durationMs = cur.t - g.cycleStart;
+      if (durationMs > 0 && durationMs <= MAX_CYCLE_MS) {
+        g.cycleMsTotal += durationMs;
+        g.cycleCount++;
+        g.summary.minCycleMs =
+          g.summary.minCycleMs === null ? durationMs : Math.min(g.summary.minCycleMs, durationMs);
+        g.summary.maxCycleMs =
+          g.summary.maxCycleMs === null ? durationMs : Math.max(g.summary.maxCycleMs, durationMs);
+        g.cycleList.push({ start: g.cycleStart, end: cur.t, durationMs });
+        if (g.cycleList.length > MAX_CYCLES_LISTED) g.cycleList.shift();
       }
+      g.cycleStart = null;
     }
     const started = !prev.s && cur.s;
     const stale = g.cycleStart !== null && cur.t - g.cycleStart > MAX_CYCLE_MS;
-    if ((!prev.i && cur.i) || (started && !cur.f && (g.cycleStart === null || stale))) {
+    if ((!prev.i && cur.i) || (started && (g.cycleStart === null || stale))) {
       g.cycleStart = cur.t;
       pushEvent(g, { t: cur.t, type: "cycle-start" });
     }

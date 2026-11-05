@@ -184,6 +184,8 @@ export async function startServer(options: StartServerOptions = {}) {
 
       // Keep the network API aligned with the Electron bridge operations
       // that the renderer previously called directly.
+      const num = (value: unknown) =>
+        typeof value === "number" && Number.isFinite(value) ? value : undefined;
       switch (route) {
         case "/api/machine/connect":
           result = await machine.connect(input.ip, input.port);
@@ -202,8 +204,6 @@ export async function startServer(options: StartServerOptions = {}) {
           result = await machine.write(body);
           break;
         case "/api/data/timeline": {
-          const num = (value: unknown) =>
-            typeof value === "number" && Number.isFinite(value) ? value : undefined;
           result = { success: true, ...store.timeline({ from: num(input.from), to: num(input.to) }) };
           break;
         }
@@ -213,6 +213,8 @@ export async function startServer(options: StartServerOptions = {}) {
             ...store.jobs({
               search: typeof input.search === "string" ? input.search.slice(0, 100) : undefined,
               commessa: typeof input.commessa === "string" ? input.commessa : undefined,
+              from: num(input.from),
+              to: num(input.to),
             }),
           };
           break;

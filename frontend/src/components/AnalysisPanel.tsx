@@ -1,14 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, RotateCcw } from "lucide-react";
+import { useMemo, useState } from "react";
+import { BarChart3, Database, FileDown, RotateCcw } from "lucide-react";
+import { downloadPeriodReport } from "../lib/jobReport";
+import { MachineStateChart } from "./HistoryChart";
 import { useTimeline, type TimeSelection } from "../hooks/useTimeline";
-import type { MachineState, StateSegment } from "../types/types";
+import type { MachineState, Timeline } from "../types/types";
 
-const NO_JOB = "Senza commessa";
-const MIN_WINDOW_MS = 60_000;
 const STATE_COLOR: Record<MachineState, string> = { run: "#00a352", stop: "#cbd5e1", alarm: "#dc2626" };
 const STATE_LABEL: Record<MachineState, string> = { run: "RUN", stop: "OFF", alarm: "ERRORE" };
 
-const fmtTime = (t: number) => new Date(t).toLocaleString("it-IT");
 const fmtMb = (bytes: number) => (bytes / 1024 / 1024).toFixed(2);
 
 function fmtDuration(ms: number): string {
@@ -23,253 +22,162 @@ function fmtDuration(ms: number): string {
   return `${s} s`;
 }
 
-function axisLabel(t: number, span: number): string {
-  const date = new Date(t);
-  if (span > 2 * 86_400_000) {
-    return date.toLocaleString("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-  }
-  return date.toLocaleTimeString("it-IT", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: span < 900_000 ? "2-digit" : undefined,
-  });
-}
-
-const LEFT = 64;
-const RIGHT = 14;
 const card = "bg-white rounded-xl border border-line shadow-sm";
-
-function Axis({ start, end, y, height, width }: { start: number; end: number; y: number; height: number; width: number }) {
-  const span = Math.max(1, end - start);
-  const x = (t: number) => LEFT + ((t - start) / span) * (width - LEFT - RIGHT);
-  const count = width < 600 ? 5 : 9;
-  return (
-    <>
-      {Array.from({ length: count }, (_, i) => {
-        const t = start + (span * i) / (count - 1);
-        return (
-          <g key={i}>
-            <line x1={x(t)} x2={x(t)} y1={0} y2={height} stroke="#e5e9e6" />
-            <text
-              x={x(t)}
-              y={y}
-              textAnchor={i === 0 ? "start" : i === count - 1 ? "end" : "middle"}
-              fontSize="11"
-              className="fill-muted"
-            >
-              {axisLabel(t, span)}
-            </text>
-          </g>
-        );
-      })}
-    </>
-  );
-}
-
-const LEVEL: Record<MachineState, number> = { stop: 0, run: 1, alarm: 2 };
-const LEVEL_LABEL = ["OFF", "ON", "ERRORE"];
-const PAD_T = 12;
-const AXIS_H = 22;
-
-// Step line chart (OFF / ON / ERRORE) that fills its parent exactly; gaps with no data are left blank.
-export function StateLineChart({ states, start, end }: { states: StateSegment[]; start: number; end: number }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: 800, h: 200 });
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const observer = new ResizeObserver(() => setSize({ w: Math.max(300, el.clientWidth), h: Math.max(120, el.clientHeight) }));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  const { w, h } = size;
-  const plotH = h - AXIS_H - PAD_T;
-  const span = Math.max(1, end - start);
-  const x = (t: number) => LEFT + ((t - start) / span) * (w - LEFT - RIGHT);
-  const y = (level: number) => PAD_T + (1 - level / 2) * plotH;
-  // Active data (run / alarm) is drawn as lines; periods with the machine off are shown apart.
-  const runs: StateSegment[][] = [];
-  const offs: StateSegment[] = [];
-  let open = false;
-  for (const seg of states) {
-    if (seg.state === "stop") {
-      offs.push(seg);
-      open = false;
-      continue;
-    }
-    const last = runs[runs.length - 1];
-    if (open && last && seg.from - last[last.length - 1].to < 2000) last.push(seg);
-    else runs.push([seg]);
-    open = true;
-  }
-  return (
-    <div ref={box} className="h-full w-full min-h-0">
-      <svg width={w} height={h} className="block" role="img" aria-label="Stato macchina">
-        <defs>
-          <linearGradient id="lineFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#00a352" stopOpacity="0.25" />
-            <stop offset="100%" stopColor="#00a352" stopOpacity="0" />
-          </linearGradient>
-          <pattern id="offHatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <rect width="8" height="8" fill="#f1f5f9" />
-            <line x1="0" y1="0" x2="0" y2="8" stroke="#cbd5e1" strokeWidth="2" />
-          </pattern>
-        </defs>
-        {offs.map((s, i) => {
-          const x1 = Math.max(LEFT, x(s.from));
-          const x2 = Math.min(w - RIGHT, x(s.to));
-          if (x2 <= x1) return null;
-          return (
-            <g key={`o${i}`}>
-              <rect x={x1} y={PAD_T} width={x2 - x1} height={plotH} fill="url(#offHatch)" opacity={0.8} />
-              <line x1={x1} x2={x2} y1={y(0)} y2={y(0)} stroke="#64748b" strokeWidth={2} strokeDasharray="6 4" />
-              {x2 - x1 > 110 && (
-                <text x={(x1 + x2) / 2} y={y(1) + 4} textAnchor="middle" fontSize="12" fontWeight={700} className="fill-slate-500">
-                  {`MACCHINA SPENTA \u00b7 ${fmtDuration(s.to - s.from)}`}
-                </text>
-              )}
-            </g>
-          );
-        })}
-        {[0, 1, 2].map((level) => (
-          <g key={level}>
-            <line x1={LEFT} x2={w - RIGHT} y1={y(level)} y2={y(level)} stroke="#e5e9e6" />
-            <text x={LEFT - 10} y={y(level) + 4} textAnchor="end" fontSize="12" fontWeight={600} className="fill-muted">
-              {LEVEL_LABEL[level]}
-            </text>
-          </g>
-        ))}
-        <Axis start={start} end={end} y={h - 6} height={PAD_T + plotH} width={w} />
-        {runs.map((run, i) => {
-          let d = `M ${x(run[0].from)} ${y(LEVEL[run[0].state])}`;
-          for (let k = 0; k < run.length; k++) {
-            d += ` H ${x(run[k].to)}`;
-            if (run[k + 1]) d += ` V ${y(LEVEL[run[k + 1].state])}`;
-          }
-          const area = `${d} V ${y(0)} H ${x(run[0].from)} Z`;
-          return (
-            <g key={i}>
-              <path d={area} fill="url(#lineFill)" stroke="none" />
-              <path d={d} fill="none" stroke="#00a352" strokeWidth={2} strokeLinejoin="round" />
-            </g>
-          );
-        })}        {states.map((s, i) => (
-          <rect key={i} x={x(s.from)} y={PAD_T} width={Math.max(2, x(s.to) - x(s.from))} height={plotH} fill="transparent">
-            <title>
-              {`${STATE_LABEL[s.state]}${s.state === "alarm" ? ` #${s.code}` : ""} \u00b7 ${s.job || NO_JOB}\n${fmtTime(s.from)} \u2192 ${fmtTime(s.to)} (${fmtDuration(s.to - s.from)})`}
-            </title>
-          </rect>
-        ))}
-        {states
-          .filter((s) => s.state === "alarm")
-          .map((s, i) => (
-            <circle key={`a${i}`} cx={x(s.from)} cy={y(2)} r={4} fill="#dc2626" />
-          ))}
-      </svg>
-    </div>
-  );
-}
+const NO_FILTER: TimeSelection = { from: null, to: null };
 
 const pad = (n: number) => String(n).padStart(2, "0");
 function toInput(t: number): string {
   const d = new Date(t);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-// Date-time field that keeps what is being typed while the live data refreshes underneath.
-function DateTimeField({ label, value, min, max, onCommit }: { label: string; value: number; min: number; max: number; onCommit: (t: number) => void }) {
-  const [draft, setDraft] = useState<string | null>(null);
+// Time filter used only to build the PDF of the commesse worked on in that period.
+function PdfExport({ dataApi, machineName, oldest, newest }: { dataApi: string; machineName: string; oldest: number; newest: number }) {
+  const [from, setFrom] = useState(toInput(oldest));
+  const [to, setTo] = useState(toInput(newest));
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const presets = [
+    { label: "Ultime 24 h", ms: 86_400_000 },
+    { label: "Ultimi 7 giorni", ms: 7 * 86_400_000 },
+  ];
+  const field = "bg-white border border-line rounded-md px-2 py-1.5 font-mono text-xs text-ink focus:outline-none focus:border-brand-500";
+
+  const submit = async () => {
+    const start = new Date(from).getTime();
+    // The end minute is included in full.
+    const end = new Date(to).getTime() + 59_999;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+      setMessage("Intervallo non valido.");
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      const count = await downloadPeriodReport(dataApi, { from: start, to: end }, machineName);
+      setMessage(count ? `PDF creato (${count} commesse).` : "Nessuna commessa nel periodo scelto.");
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Errore.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <label className="flex items-center gap-2 text-[11px] font-semibold text-muted">
-      {label}
-      <input
-        type="datetime-local"
-        step={1}
-        min={toInput(min)}
-        max={toInput(max)}
-        value={draft ?? toInput(value)}
-        onFocus={() => setDraft(toInput(value))}
-        onBlur={() => setDraft(null)}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          const t = new Date(e.target.value).getTime();
-          if (Number.isFinite(t)) onCommit(Math.min(max, Math.max(min, t)));
-        }}
-        className="bg-white border border-line rounded-md px-2 py-1 font-mono text-xs text-ink focus:outline-none focus:border-brand-500"
-      />
-    </label>
+    <div className="flex flex-col gap-2 pt-3 border-t border-line">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-xs font-bold uppercase tracking-wide text-muted">PDF commesse del periodo</h4>
+        <div className="flex gap-1.5">
+          {presets.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => {
+                setFrom(toInput(Math.max(oldest, newest - preset.ms)));
+                setTo(toInput(newest));
+              }}
+              className="px-2 py-0.5 rounded-md text-[11px] font-semibold border border-line bg-white text-muted hover:text-brand-700 hover:bg-brand-50 cursor-pointer"
+            >
+              {preset.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              setFrom(toInput(oldest));
+              setTo(toInput(newest));
+            }}
+            className="px-2 py-0.5 rounded-md text-[11px] font-semibold border border-line bg-white text-muted hover:text-brand-700 hover:bg-brand-50 cursor-pointer"
+          >
+            Tutto
+          </button>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-[11px] font-semibold text-muted">
+          Dal
+          <input type="datetime-local" value={from} min={toInput(oldest)} max={toInput(newest)} onChange={(e) => setFrom(e.target.value)} className={field} />
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-semibold text-muted">
+          Al
+          <input type="datetime-local" value={to} min={toInput(oldest)} max={toInput(newest)} onChange={(e) => setTo(e.target.value)} className={field} />
+        </label>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void submit()}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold bg-brand-500 text-white hover:bg-brand-600 disabled:opacity-60 cursor-pointer"
+        >
+          <FileDown size={15} /> {busy ? "Creazione…" : "Crea PDF"}
+        </button>
+        {message && <span className="text-xs text-muted pb-2">{message}</span>}
+      </div>
+    </div>
   );
 }
 
-// Selection of the period to analyse, with the span for which data exists.
-export function RangePicker({
-  min,
-  max,
-  start,
-  end,
-  live,
-  onStart,
-  onEnd,
-  onReset,
-}: {
-  min: number;
-  max: number;
-  start: number;
-  end: number;
-  live?: boolean;
-  onStart: (t: number) => void;
-  onEnd: (t: number) => void;
-  onReset?: () => void;
-}) {
+function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0 flex-1 justify-end">
-      <span className="text-[11px] text-muted">
-        Dati disponibili dal <b className="font-mono text-ink">{fmtTime(min)}</b> al{" "}
-        <b className="font-mono text-ink">{live ? "adesso" : fmtTime(max)}</b>
-      </span>
-      <DateTimeField label="Dal" value={start} min={min} max={max} onCommit={onStart} />
-      <DateTimeField label="Al" value={end} min={min} max={max} onCommit={onEnd} />
-      {onReset && (
-        <button type="button" onClick={onReset} className="text-[11px] font-semibold text-brand-600 hover:underline cursor-pointer">
-          Mostra tutto
-        </button>
+    <div className="rounded-lg bg-canvas px-3 py-2 min-w-0">
+      <div className="text-[10px] font-bold uppercase tracking-wide text-muted">{label}</div>
+      <div className="text-sm font-bold text-ink truncate">{value}</div>
+      {hint && <div className="text-[11px] text-muted truncate">{hint}</div>}
+    </div>
+  );
+}
+
+const fullDate = (t: number) =>
+  new Date(t).toLocaleString("it-IT", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+// Shows what is stored (period, samples, commesse, disk use) and lets the user export a period.
+function AvailableData({ dataApi, machineName, timeline }: { dataApi: string; machineName: string; timeline: Timeline }) {
+  const { storage, jobs } = timeline;
+  const { oldest, newest } = storage;
+  const usedPercent = Math.min(100, (storage.usedBytes / storage.maxBytes) * 100);
+  const hasData = oldest !== null && newest !== null && newest > oldest;
+
+  return (
+    <div className={`${card} p-4 flex flex-col gap-3`}>
+      <div className="flex items-center gap-2">
+        <Database size={15} className="text-brand-600" />
+        <h3 className="text-xs font-bold uppercase tracking-wide text-muted">Dati disponibili</h3>
+      </div>
+      {hasData ? (
+        <>
+          <p className="text-base font-bold text-ink">
+            Dal <span className="text-brand-700">{fullDate(oldest)}</span> al <span className="text-brand-700">{fullDate(newest)}</span>
+          </p>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+            <Stat label="Intervallo" value={fmtDuration(newest - oldest)} />
+            <Stat label="Campioni" value={storage.totalSamples.toLocaleString("it-IT")} />
+            <Stat label="Commesse" value={String(jobs.filter((j) => j.job).length)} />
+            <Stat label="Archivio" value={`${fmtMb(storage.usedBytes)} / ${fmtMb(storage.maxBytes)} MB`} hint="oltre il limite i dati più vecchi vengono eliminati" />
+          </div>
+          <div className="h-1.5 rounded-full bg-canvas overflow-hidden">
+            <div className="h-full bg-brand-500" style={{ width: `${Math.max(usedPercent, 1)}%` }} />
+          </div>
+          <PdfExport dataApi={dataApi} machineName={machineName} oldest={oldest} newest={newest} />
+        </>
+      ) : (
+        <p className="text-sm text-muted">Nessun dato registrato.</p>
       )}
     </div>
   );
 }
-export function AnalysisPanel({ dataApi }: { dataApi: string }) {
-  const [selection, setSelection] = useState<TimeSelection>({ from: null, to: null });
-  const { timeline, error, clear } = useTimeline(dataApi, selection);
+
+
+export function AnalysisPanel({ dataApi, machineName }: { dataApi: string; machineName: string }) {
+  const { timeline, error, clear } = useTimeline(dataApi, NO_FILTER);
 
   const oldest = timeline?.storage.oldest ?? null;
   const newest = timeline?.storage.newest ?? null;
   const hasData = oldest !== null && newest !== null && newest > oldest;
-
-  const start = hasData ? Math.max(oldest, selection.from ?? oldest) : 0;
-  const end = hasData ? Math.min(newest, selection.to ?? newest) : 0;
 
   const totals = useMemo(() => {
     const sum = { run: 0, stop: 0, alarm: 0 };
     for (const s of timeline?.states ?? []) sum[s.state] += s.to - s.from;
     return sum;
   }, [timeline]);
-
-  const setStart = (value: number) => {
-    const limit = end - MIN_WINDOW_MS;
-    const next = Math.min(value, limit);
-    setSelection((cur) => ({ ...cur, from: oldest !== null && next <= oldest ? null : next }));
-  };
-  const setEnd = (value: number) => {
-    const limit = start + MIN_WINDOW_MS;
-    const next = Math.max(value, limit);
-    // The right edge sticks to the live edge so the diagrams keep following the machine.
-    setSelection((cur) => ({ ...cur, to: newest !== null && next >= newest - 2000 ? null : next }));
-  };
-
-  const storage = timeline?.storage;
-  const usedPercent = storage ? Math.min(100, (storage.usedBytes / storage.maxBytes) * 100) : 0;
-  const filtered = selection.from !== null || selection.to !== null;
 
   return (
     <section className="flex flex-col gap-3">
@@ -284,8 +192,6 @@ export function AnalysisPanel({ dataApi }: { dataApi: string }) {
           </div>
         </div>
         <button
-          type="button"
-          title="Azzera dati"
           onClick={() => {
             if (window.confirm("Azzerare tutti i dati registrati?")) void clear();
           }}
@@ -297,25 +203,14 @@ export function AnalysisPanel({ dataApi }: { dataApi: string }) {
 
       {error && <p className="text-sm text-red-700">{error}</p>}
 
+      {timeline && hasData && <AvailableData dataApi={dataApi} machineName={machineName} timeline={timeline} />}
+
       {!hasData ? (
         <div className={`${card} p-8 text-center text-sm text-muted`}>
           Nessun dato registrato. I grafici compaiono appena la macchina è collegata.
         </div>
       ) : (
         <>
-          <div className={`${card} px-4 py-3`}>
-            <RangePicker
-              min={oldest}
-              max={newest}
-              start={start}
-              end={end}
-              live={selection.to === null}
-              onStart={setStart}
-              onEnd={setEnd}
-              onReset={filtered ? () => setSelection({ from: null, to: null }) : undefined}
-            />
-            <p className="mt-1 text-right text-[11px] text-muted">Intervallo mostrato: {fmtDuration(end - start)}</p>
-          </div>
           <div className={`${card} p-4 shrink-0 h-[clamp(220px,34vh,320px)] flex flex-col`}>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2 shrink-0">
               <h3 className="text-xs font-bold uppercase tracking-wide text-muted">Stato macchina</h3>
@@ -329,22 +224,10 @@ export function AnalysisPanel({ dataApi }: { dataApi: string }) {
                 ))}
               </div>
             </div>
-            <div className="min-h-0 flex-1"><StateLineChart states={timeline?.states ?? []} start={start} end={end} /></div>
+            <div className="min-h-0 flex-1"><MachineStateChart states={timeline?.states ?? []} /></div>
           </div>
 
         </>
-      )}
-
-      {storage && (
-        <div className="flex items-center gap-3 text-[11px] text-muted shrink-0">
-          <span className="whitespace-nowrap">
-            Archivio {fmtMb(storage.usedBytes)} / {fmtMb(storage.maxBytes)} MB · {storage.totalSamples.toLocaleString("it-IT")} campioni
-          </span>
-          <div className="h-1.5 flex-1 rounded-full bg-canvas overflow-hidden">
-            <div className="h-full bg-brand-500" style={{ width: `${Math.max(usedPercent, 1)}%` }} />
-          </div>
-          <span className="whitespace-nowrap">oltre 20 MB i dati più vecchi vengono eliminati</span>
-        </div>
       )}
     </section>
   );

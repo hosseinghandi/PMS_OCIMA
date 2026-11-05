@@ -72,7 +72,7 @@ export function MachineWorkspace({ config, tab, machine }: Props) {
       <header className="bg-white border-b border-line px-5 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div>
           <h1 className="text-base font-bold tracking-tight leading-tight">{tabTitles[tab]}</h1>
-          <p className="text-[11px] text-muted">{config.subtitle}</p>
+          <p className="text-[11px] text-muted">{config.label} · {config.subtitle}</p>
         </div>
 
         <ConnectionPanel
@@ -99,9 +99,9 @@ export function MachineWorkspace({ config, tab, machine }: Props) {
           )}
 
           {tab === "jobs" ? (
-            <JobsPanel dataApi={config.dataApi} />
+            <JobsPanel dataApi={config.dataApi} machineName={config.label} />
           ) : tab === "analysis" ? (
-            <AnalysisPanel dataApi={config.dataApi} />
+            <AnalysisPanel dataApi={config.dataApi} machineName={config.label} />
           ) : (
             <ControlTab config={config} machine={machine} />
           )}

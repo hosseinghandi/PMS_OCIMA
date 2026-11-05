@@ -60,7 +60,7 @@ export interface JobCycle {
   start: number;
   end: number;
   durationMs: number;
-  live?: boolean;
+  live?: boolean;
 }
 
 export interface JobEvent {

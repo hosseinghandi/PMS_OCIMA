@@ -63,7 +63,7 @@ export function App() {
         </div>
 
         <nav className="px-4 pt-6 flex flex-col gap-1.5">
-          <p className="px-3 pb-3 text-[11px] font-bold tracking-widest text-white/50 uppercase">
+          <p className="px-3 pb-2 text-xs font-extrabold leading-snug tracking-wide text-white uppercase">
             {delta.label}
           </p>
           {tabButtons("delta")}
@@ -71,9 +71,10 @@ export function App() {
           <button
             type="button"
             onClick={() => setQgrindOpen((open) => !open)}
-            className="mt-4 px-3 pb-1 flex items-center justify-between text-base font-extrabold tracking-wide text-white uppercase cursor-pointer"
+            className="mt-4 px-3 pb-1 flex items-start justify-between gap-2 text-left text-xs font-extrabold leading-snug tracking-wide text-white uppercase cursor-pointer"
           >
-            {qgrind.label} {qgrindOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            <span>{qgrind.label}</span>
+            <span className="mt-0.5 shrink-0">{qgrindOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
           </button>
           {qgrindOpen && tabButtons("qgrind")}
         </nav>

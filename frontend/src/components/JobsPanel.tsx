@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { ArrowLeft, ClipboardList, Pencil, RotateCcw, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, ClipboardList, FileDown, Pencil, RotateCcw, Search, Trash2 } from "lucide-react";
+import { downloadJobPdf } from "../lib/jobReport";
 import { useJobs } from "../hooks/useJobs";
 import { useTimeline } from "../hooks/useTimeline";
-import { RangePicker, StateLineChart } from "./AnalysisPanel";
+import { MachineStateChart } from "./HistoryChart";
 import type { JobEvent, JobSummary } from "../types/types";
 
+const NO_FILTER = { from: null, to: null };
 const NO_JOB = "Senza commessa";
 
 function formatDuration(ms: number | null): string {
@@ -132,8 +134,7 @@ function EditJobDialog({
         <h3 className="text-base font-bold">Modifica commessa</h3>
         <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
           Commessa
-          <input className={field} value={name} maxLength={64} disabled={job.live} onChange={(e) => setName(e.target.value)} />
-          {job.live && <span className="font-normal">Caricata sulla macchina: il nome non è modificabile.</span>}
+          <input className={field} value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
         </label>
         <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
           Ordine
@@ -217,14 +218,13 @@ function PasswordDialog({
   );
 }
 
-export function JobsPanel({ dataApi }: { dataApi: string }) {
+export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineName: string }) {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const { result, error, deleteJob, resetJob, editJob } = useJobs(dataApi, search, selected);
   const [editing, setEditing] = useState<JobSummary | null>(null);
   const [protectedAction, setProtectedAction] = useState<{ kind: "delete" | "reset"; job: JobSummary } | null>(null);
-  const [range, setRange] = useState<{ from: number | null; to: number | null }>({ from: null, to: null });
-  const { timeline } = useTimeline(dataApi, { from: null, to: null });
+  const { timeline } = useTimeline(dataApi, NO_FILTER);
 
   const passwordDialog = protectedAction && (
     <PasswordDialog
@@ -273,23 +273,12 @@ export function JobsPanel({ dataApi }: { dataApi: string }) {
     const detail = result?.detail;
     const summary = detail?.summary;
     const jobStates = (timeline?.states ?? []).filter((seg) => seg.job === selected);
-    const jobSpan = jobStates.length
-      ? { min: jobStates[0].from, max: Math.max(jobStates[jobStates.length - 1].to, jobStates[0].from + 60_000) }
-      : null;
-    const jobStart = jobSpan ? Math.max(jobSpan.min, range.from ?? jobSpan.min) : 0;
-    const jobEnd = jobSpan ? Math.min(jobSpan.max, range.to ?? jobSpan.max) : 0;
-    const visibleStates = jobStates
-      .filter((seg) => seg.to > jobStart && seg.from < jobEnd)
-      .map((seg) => ({ ...seg, from: Math.max(seg.from, jobStart), to: Math.min(seg.to, jobEnd) }));
     return (
       <section className="flex flex-col gap-3">
       {dialog}
         <button
           type="button"
-          onClick={() => {
-            setSelected(null);
-            setRange({ from: null, to: null });
-          }}
+          onClick={() => setSelected(null)}
           className="self-start flex items-center gap-1.5 text-sm font-semibold text-muted hover:text-brand-600 cursor-pointer"
         >
           <ArrowLeft size={16} /> Tutte le commesse
@@ -314,6 +303,13 @@ export function JobsPanel({ dataApi }: { dataApi: string }) {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => void downloadJobPdf({ summary, cycles: detail.cycles, events: detail.events, states: jobStates }, machineName)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-brand-700 hover:bg-brand-50 cursor-pointer"
+                >
+                  <FileDown size={15} /> PDF
+                </button>
+                <button
+                  type="button"
                   onClick={() => setEditing(summary)}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-brand-700 hover:bg-brand-50 cursor-pointer"
                 >
@@ -331,11 +327,11 @@ export function JobsPanel({ dataApi }: { dataApi: string }) {
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <Stat highlight title="Tempo macchina attiva" value={formatDuration(summary.workMs)} />
+              <Stat highlight title="Machina run time" value={formatDuration(summary.workMs)} />
               <Stat
                 title="Allarmi"
                 value={fmtNumber(summary.alarms)}
-                sub={summary.alarmMs ? `in allarme per ${formatDuration(summary.alarmMs)}` : "nessun tempo in allarme"}
+                sub={summary.alarmMs ? `in allarme per ${formatDuration(summary.alarmMs)}` : ""}
                 tone={summary.currentAlarm ? "alarm" : undefined}
               />
               <Stat title="Cicli completati" value={fmtNumber(summary.cycles)} />
@@ -345,7 +341,7 @@ export function JobsPanel({ dataApi }: { dataApi: string }) {
             <div className="grid grid-cols-1 lg:grid-cols-5 gap-3 flex-[3] min-h-0">
               <div className="lg:col-span-3 min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-3">
                 <h3 className="shrink-0 text-[11px] font-bold uppercase tracking-wide text-muted mb-1.5">
-                  Cicli (inizio ciclo → fine ciclo)
+                  Cicli (inizio ciclo → stop macchina)
                 </h3>
                 {detail.cycles.length ? (
                   <div className="min-h-0 flex-1 overflow-y-auto">
@@ -411,22 +407,10 @@ export function JobsPanel({ dataApi }: { dataApi: string }) {
                 <h3 className="text-[11px] font-bold uppercase tracking-wide text-muted whitespace-nowrap">
                   Lavoro per commessa
                 </h3>
-                {jobSpan && (
-                  <RangePicker
-                    min={jobSpan.min}
-                    max={jobSpan.max}
-                    start={jobStart}
-                    end={jobEnd}
-                    live={summary.live && range.to === null}
-                    onStart={(v) => setRange((r) => ({ ...r, from: Math.min(v, jobEnd - 5000) }))}
-                    onEnd={(v) => setRange((r) => ({ ...r, to: v >= jobSpan.max - 2000 ? null : Math.max(v, jobStart + 5000) }))}
-                    onReset={range.from !== null || range.to !== null ? () => setRange({ from: null, to: null }) : undefined}
-                  />
-                )}
               </div>
               <div className="min-h-0 flex-1">
-                {jobSpan ? (
-                  <StateLineChart states={visibleStates} start={jobStart} end={jobEnd} />
+                {jobStates.length ? (
+                  <MachineStateChart states={jobStates} />
                 ) : (
                   <p className="text-sm text-muted">Nessun dato di stato per questa commessa.</p>
                 )}
