@@ -17,7 +17,7 @@ export function MachineStatusPanel({
   showCycleSignals = true,
 }: MachineStatusPanelProps) {
   return (
-    <section className="bg-white border border-line rounded-xl p-4 shadow-sm">
+    <section className="bg-white border border-line rounded-xl p-6 shadow-sm">
       <div>
         <div className="flex items-center gap-2.5 mb-3">
           <span className="w-8 h-8 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center">

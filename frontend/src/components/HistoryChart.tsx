@@ -106,7 +106,6 @@ const HistoryChart = ({
           };
         })
         .filter((s) => s.points.length > 0),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [series, limit],
   );
   const selected = groups.find((g) => g.id === selectedId) ?? groups[0];
@@ -186,7 +185,7 @@ const HistoryChart = ({
       const segment = chunk.pts.map((p) => {
         const px = span > 0 ? x + ((p.t - first.t) / span) * segW : x + segW / 2;
         const py = HEIGHT - ((p.value - minVal) / (maxVal - minVal || 1)) * HEIGHT;
-        const item = { point: p, x: px, y: py };
+        const item = { point: p, x: Math.min(WIDTH, Math.max(0, px)), y: py };
         placed.push(item);
         return item;
       });
@@ -205,7 +204,6 @@ const HistoryChart = ({
       }
     }
     return { items, placed, labels: spaced };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ordered, minVal, maxVal, minInactiveMs]);
 
   const handleMouseMove = (event: React.MouseEvent<SVGElement>) => {
@@ -244,9 +242,9 @@ const HistoryChart = ({
   }
 
   return (
-    <div className={`rounded-lg border border-[#D7DDE2] bg-white p-4 ${fill ? "flex h-full min-h-0 flex-col" : ""}`}>
+    <div className={`rounded-lg border border-[#D7DDE2] bg-white p-4 overflow-hidden ${fill ? "flex h-full min-h-0 flex-col" : ""}`}>
       <div className={`relative w-full ${fill ? "min-h-0 flex-1" : ""}`}>
-        <div className="relative" style={fill ? { height: "100%", minHeight: 200 } : { height: "260px" }}>
+        <div className="relative overflow-hidden" style={fill ? { height: "100%", minHeight: 200 } : { height: "260px" }}>
           {/* Y-AXIS & GRID LINES */}
           <div className="absolute inset-0 flex flex-col justify-between pb-7 pt-2">
             {ticks.map((tick, index) => (
@@ -260,7 +258,7 @@ const HistoryChart = ({
           </div>
 
           {/* MAIN CHART SVG AREA */}
-          <div className="absolute bottom-7 top-1 right-0" style={{ left: `${leftAxisWidth + 12}px` }}>
+          <div className="absolute bottom-7 top-1 right-0 overflow-hidden" style={{ left: `${leftAxisWidth + 12}px` }}>
             <svg
               viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
               preserveAspectRatio="none"
@@ -389,7 +387,7 @@ const HistoryChart = ({
                   style={{
                     left: `${leftPercent}%`,
                     transform:
-                      leftPercent < 5 ? "translateX(0%)" : leftPercent > 95 ? "translateX(-100%)" : "translateX(-50%)",
+                      leftPercent < 5 ? "translateX(0%)" : leftPercent > 95 ? "translateX(-100%)" : "translateX(-50% )",
                   }}
                 >
                   {formatTime(lbl.t)}
@@ -445,8 +443,6 @@ const STATE_LEVEL = { stop: 0, run: 1, alarm: 2 } as const;
 const MIN_SAMPLES = 10;
 const STATE_TEXT = { stop: "OFF", run: "ON", alarm: "ERRORE" } as const;
 
-// Machine-state timeline (OFF / ON / ERRORE): inactive = OFF, drawn as collapsed boxes.
-// A slider picks how many of the latest samples (state segments) are shown; the maximum shows all.
 export function MachineStateChart({
   states,
   fill = true,
@@ -454,8 +450,7 @@ export function MachineStateChart({
   states: { from: number; to: number; state: "run" | "stop" | "alarm"; job: string; code: number }[];
   fill?: boolean;
 }) {
-  // null = all samples, so the chart keeps following new data while the slider is at the maximum.
-  const [chosen, setChosen] = useState<number | null>(null);
+  const [chosen, setChosen] = useState<number | null>(MIN_SAMPLES);
   const total = states.length;
   const min = Math.min(MIN_SAMPLES, total);
   const shown = chosen === null ? total : Math.min(Math.max(chosen, min), total);

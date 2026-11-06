@@ -46,7 +46,7 @@ function LiveBadge({ job }: { job: JobSummary }) {
   if (!job.live) return null;
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold ${
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
         job.currentAlarm ? "bg-red-100 text-red-700" : job.running ? "bg-brand-50 text-brand-700" : "bg-slate-100 text-slate-600"
       }`}
     >
@@ -125,7 +125,7 @@ function EditJobDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs" onClick={onClose}>
       <form
         onSubmit={(event) => void submit(event)}
         onClick={(event) => event.stopPropagation()}
@@ -184,7 +184,7 @@ function PasswordDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs" onClick={onClose}>
       <form
         onSubmit={(event) => void submit(event)}
         onClick={(event) => event.stopPropagation()}
@@ -274,12 +274,12 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
     const summary = detail?.summary;
     const jobStates = (timeline?.states ?? []).filter((seg) => seg.job === selected);
     return (
-      <section className="flex flex-col gap-3">
+      <section className="flex flex-col gap-4">
       {dialog}
         <button
           type="button"
           onClick={() => setSelected(null)}
-          className="self-start flex items-center gap-1.5 text-sm font-semibold text-muted hover:text-brand-600 cursor-pointer"
+          className="self-start flex items-center gap-1.5 text-sm font-semibold text-muted hover:text-brand-600 cursor-pointer pt-1"
         >
           <ArrowLeft size={16} /> Tutte le commesse
         </button>
@@ -295,7 +295,7 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
                   <h2 className="text-xl font-bold">{label(summary)}</h2>
                   <LiveBadge job={summary} />
                 </div>
-                <p className="text-sm text-muted">
+                <p className="text-sm text-muted mt-0.5">
                   {summary.ordine ? `Ordine ${summary.ordine} · ` : ""}
                   dal {fmtDate(summary.firstSeen)}
                 </p>
@@ -304,14 +304,14 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
                 <button
                   type="button"
                   onClick={() => void downloadJobPdf({ summary, cycles: detail.cycles, events: detail.events, states: jobStates }, machineName)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-brand-700 hover:bg-brand-50 cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-brand-700 hover:bg-brand-50 cursor-pointer shadow-xs"
                 >
                   <FileDown size={15} /> PDF
                 </button>
                 <button
                   type="button"
                   onClick={() => setEditing(summary)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-brand-700 hover:bg-brand-50 cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-brand-700 hover:bg-brand-50 cursor-pointer shadow-xs"
                 >
                   <Pencil size={15} /> Modifica
                 </button>
@@ -319,7 +319,7 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
                   type="button"
                   onClick={() => setProtectedAction({ kind: "reset", job: summary })}
                   title="Azzera i valori registrati (la commessa resta)"
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-red-600 hover:bg-red-50 cursor-pointer shadow-xs"
                 >
                   <RotateCcw size={15} /> Azzera
                 </button>
@@ -337,30 +337,30 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
               <Stat title="Cicli completati" value={fmtNumber(summary.cycles)} />
               <Stat title="Ciclo medio" value={formatDuration(summary.avgCycleMs)} />
             </div>
-            <div className="flex flex-col gap-3 h-[calc(100vh-27rem)] min-h-[240px]">
+            <div className="flex flex-col gap-3 h-[calc(100vh-27rem)] min-h-[260px] pb-2">
             <div className="grid grid-cols-1 lg:grid-cols-5 gap-3 flex-[3] min-h-0">
-              <div className="lg:col-span-3 min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-3">
-                <h3 className="shrink-0 text-[11px] font-bold uppercase tracking-wide text-muted mb-1.5">
+              <div className="lg:col-span-3 min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-6">
+                <h3 className="shrink-0 text-[11px] font-bold uppercase tracking-wide text-muted mb-2">
                   Cicli (inizio ciclo → stop macchina)
                 </h3>
                 {detail.cycles.length ? (
-                  <div className="min-h-0 flex-1 overflow-y-auto">
+                  <div className="min-h-0 flex-1 overflow-y-auto pr-3 custom-scrollbar">
                   <table className="w-full text-sm font-mono">
-                    <thead className="sticky top-0 bg-white">
+                    <thead className="sticky top-0 bg-white shadow-xs">
                       <tr className="text-left text-[11px] text-muted">
-                        <th className="py-1 font-semibold">Inizio</th>
-                        <th className="py-1 font-semibold">Fine</th>
-                        <th className="py-1 text-right font-semibold">Durata</th>
+                        <th className="py-2 px-1 font-semibold">Inizio</th>
+                        <th className="py-2 px-1 font-semibold">Fine</th>
+                        <th className="py-2 px-1 text-right font-semibold">Durata</th>
                       </tr>
                     </thead>
-                    <tbody>
+                    <tbody className="divide-y divide-line">
                       {detail.cycles.map((cycle) => (
                         <tr
                           key={cycle.start}
-                          className={`border-t border-line ${cycle.live ? "bg-brand-50" : ""}`}
+                          className={`hover:bg-brand-50/50 ${cycle.live ? "bg-brand-50" : ""}`}
                         >
-                          <td className="py-1.5">{fmtDate(cycle.start)}</td>
-                          <td>
+                          <td className="py-2 px-1">{fmtDate(cycle.start)}</td>
+                          <td className="py-2 px-1">
                             {cycle.live ? (
                               <span className="inline-flex items-center gap-1.5 text-brand-700 font-sans font-bold text-xs">
                                 <span className="w-2 h-2 rounded-full bg-brand-500 animate-pulse" /> in corso
@@ -369,7 +369,7 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
                               fmtClock(cycle.end)
                             )}
                           </td>
-                          <td className="text-right font-bold">{formatDuration(cycle.durationMs)}</td>
+                          <td className="py-2 px-1 text-right font-bold">{formatDuration(cycle.durationMs)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -380,14 +380,14 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
                 )}
               </div>
 
-              <div className="lg:col-span-2 min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-3">
-                <h3 className="shrink-0 text-[11px] font-bold uppercase tracking-wide text-muted mb-1.5">
+              <div className="lg:col-span-2 min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-6">
+                <h3 className="shrink-0 text-[11px] font-bold uppercase tracking-wide text-muted mb-2">
                   Attività macchina (live)
                 </h3>
                 {detail.events.length ? (
-                  <ul className="min-h-0 flex-1 overflow-y-auto text-sm divide-y divide-line">
+                  <ul className="min-h-0 flex-1 overflow-y-auto text-sm divide-y divide-line pr-3 custom-scrollbar">
                     {detail.events.map((event) => (
-                      <li key={`${event.t}-${event.type}`} className="flex items-center gap-2 py-1.5">
+                      <li key={`${event.t}-${event.type}`} className="flex items-center gap-2 py-2 px-1">
                         <span className={`w-2 h-2 rounded-full shrink-0 ${eventTone[event.type]}`} />
                         <span className="font-mono text-xs text-muted shrink-0">{fmtClock(event.t)}</span>
                         <span className="font-medium">
@@ -402,8 +402,8 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
                 )}
               </div>
             </div>
-            <div className="flex-[2] min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-3">
-              <div className="shrink-0 flex items-center gap-4 mb-1.5">
+            <div className="flex-[2] min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-4">
+              <div className="shrink-0 flex items-center gap-4 mb-2">
                 <h3 className="text-[11px] font-bold uppercase tracking-wide text-muted whitespace-nowrap">
                   Lavoro per commessa
                 </h3>
@@ -424,11 +424,11 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
   }
 
   return (
-    <section className="flex flex-col gap-3">
+    <section className="flex flex-col gap-4">
       {dialog}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <span className="w-9 h-9 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center">
+          <span className="w-9 h-9 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center shadow-xs">
             <ClipboardList size={18} />
           </span>
           <div>
@@ -448,7 +448,7 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Cerca commessa o ordine..."
-            className="w-full bg-white border border-line rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
+            className="w-full bg-white border border-line rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 shadow-xs"
           />
         </div>
       </div>
@@ -457,7 +457,7 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
       {!result ? (
         <p className="text-sm text-muted">Caricamento…</p>
       ) : result.jobs.length === 0 ? (
-        <div className="bg-white rounded-xl border border-line p-8 text-center text-sm text-muted">
+        <div className="bg-white rounded-xl border border-line p-8 text-center text-sm text-muted shadow-xs">
           {search
             ? "Nessuna commessa corrisponde alla ricerca."
             : "Nessun dato registrato. Le commesse compaiono qui appena la macchina lavora."}
@@ -466,37 +466,37 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
         <div className="bg-white rounded-xl border border-line shadow-sm overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="text-left text-xs uppercase tracking-wide text-muted border-b border-line">
-                <th className="px-4 py-2 font-semibold">Commessa</th>
-                <th className="px-3 py-2 font-semibold">Ordine</th>
-                <th className="px-3 py-2 text-right font-semibold">Cicli</th>
-                <th className="px-3 py-2 text-right font-semibold">Tempo attivo</th>
-                <th className="px-3 py-2 text-right font-semibold">Ciclo medio</th>
-                <th className="px-3 py-2 text-right font-semibold">Ultima attività</th>
-                <th className="px-2 py-2 w-20" />
+              <tr className="text-left text-xs uppercase tracking-wide text-muted border-b border-line bg-canvas/50">
+                <th className="px-4 py-3 font-semibold">Commessa</th>
+                <th className="px-3 py-3 font-semibold">Ordine</th>
+                <th className="px-3 py-3 text-right font-semibold">Cicli</th>
+                <th className="px-3 py-3 text-right font-semibold">Tempo attivo</th>
+                <th className="px-3 py-3 text-right font-semibold">Ciclo medio</th>
+                <th className="px-3 py-3 text-right font-semibold">Ultima attività</th>
+                <th className="px-2 py-3 w-20" />
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-line">
               {result.jobs.map((job) => (
                 <tr
                   key={job.commessa}
                   onClick={() => setSelected(job.commessa)}
-                  className="border-b border-line last:border-0 hover:bg-brand-50 cursor-pointer"
+                  className="hover:bg-brand-50/60 cursor-pointer transition-colors"
                 >
-                  <td className="px-4 py-2 font-bold text-ink">
+                  <td className="px-4 py-3 font-bold text-ink">
                     <span className="inline-flex items-center gap-2">
                       {label(job)}
                       <LiveBadge job={job} />
                     </span>
                   </td>
-                  <td className="px-3 py-2 font-mono">{job.ordine || "—"}</td>
-                  <td className="px-3 py-2 text-right font-mono">{fmtNumber(job.cycles)}</td>
-                  <td className="px-3 py-2 text-right font-mono font-bold text-brand-700">
+                  <td className="px-3 py-3 font-mono">{job.ordine || "—"}</td>
+                  <td className="px-3 py-3 text-right font-mono">{fmtNumber(job.cycles)}</td>
+                  <td className="px-3 py-3 text-right font-mono font-bold text-brand-700">
                     {formatDuration(job.workMs)}
                   </td>
-                  <td className="px-3 py-2 text-right font-mono">{formatDuration(job.avgCycleMs)}</td>
-                  <td className="px-3 py-2 text-right text-muted">{fmtDate(job.lastSeen)}</td>
-                  <td className="px-2 py-2 text-right whitespace-nowrap">
+                  <td className="px-3 py-3 text-right font-mono">{formatDuration(job.avgCycleMs)}</td>
+                  <td className="px-3 py-3 text-right text-muted">{fmtDate(job.lastSeen)}</td>
+                  <td className="px-2 py-3 text-right whitespace-nowrap">
                     <button
                       type="button"
                       title="Modifica commessa"
