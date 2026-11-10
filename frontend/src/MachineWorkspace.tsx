@@ -16,7 +16,8 @@ type Props = {
 
 function ControlTab({ config, machine }: Omit<Props, "tab">) {
   const [numeroOrdine, setNumeroOrdine] = useState("");
-  const [commessa, setCommessa] = useState("");
+  const [Lavorazione, setLavorazione] = useState("");
+  const [quantita, setQuantita] = useState("");
   const [writeStatus, setWriteStatus] = useState<string | null>(null);
 
   useEffect(() => {
@@ -27,7 +28,12 @@ function ControlTab({ config, machine }: Omit<Props, "tab">) {
 
   const handleWriteSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const result = await machine.writeJobData({ numeroOrdine, commessa });
+    const result = await machine.writeJobData({ numeroOrdine, Lavorazione, quantita });
+    if (result.success) {
+      setNumeroOrdine("");
+      setLavorazione("");
+      setQuantita("");
+    }
     setWriteStatus(
       result.success ? "Parametri inviati con successo!" : result.message || "Invio parametri fallito.",
     );
@@ -46,10 +52,12 @@ function ControlTab({ config, machine }: Omit<Props, "tab">) {
           config.lockWhileRunning && machine.isConnected && Boolean(machine.machineData?.stato)
         }
         numeroOrdine={numeroOrdine}
-        commessa={commessa}
+        Lavorazione={Lavorazione}
+        quantita={quantita}
         writeStatus={writeStatus}
         onNumeroOrdineChange={setNumeroOrdine}
-        onCommessaChange={setCommessa}
+        onLavorazioneChange={setLavorazione}
+        onQuantitaChange={setQuantita}
         onSubmit={handleWriteSubmit}
         channel={config.writeChannel}
       />

@@ -1,8 +1,8 @@
 {
-  "name": "delta-interface",
+  "name": "machine-control",
   "private": true,
   "version": "0.0.0",
-  "description": "Desktop OPC UA interface for the Delta Mini 15D machine.",
+  "description": "Desktop machine app.",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -46,8 +46,8 @@
     "vite": "^8.3.0"
   },
   "build": {
-    "appId": "com.delta.interface",
-    "productName": "Delta Mini 15D Interface",
+    "appId": "com.machine.control",
+    "productName": "Machine Control",
     "electronDist": "node_modules/electron/dist",
     "icon": "public/app-icon.ico",
     "directories": {
@@ -71,7 +71,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Delta Mini 15D Interface"
+      "shortcutName": "Machine Control"
     }
   }
 }

@@ -5,10 +5,12 @@ type MesWritePanelProps = {
   isConnected: boolean;
   machineRunning: boolean;
   numeroOrdine: string;
-  commessa: string;
+  Lavorazione: string;
+  quantita: string;
   writeStatus: string | null;
   onNumeroOrdineChange: (value: string) => void;
-  onCommessaChange: (value: string) => void;
+  onLavorazioneChange: (value: string) => void;
+  onQuantitaChange: (value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   channel?: string;
 };
@@ -23,7 +25,7 @@ type FieldProps = {
 
 function MesField({ label, value, placeholder, disabled, onChange }: FieldProps) {
   const id = label.toLowerCase().replaceAll(" ", "-");
-
+  
   return (
     <div>
       <label htmlFor={id} className="block text-xs font-semibold text-muted       mb-1 uppercase tracking-wide">
@@ -46,10 +48,12 @@ export function MesWritePanel({
   isConnected,
   machineRunning,
   numeroOrdine,
-  commessa,
+  Lavorazione,
+  quantita,
   writeStatus,
   onNumeroOrdineChange,
-  onCommessaChange,
+  onLavorazioneChange,
+  onQuantitaChange,
   onSubmit,
   channel = "Canale Scrittura OPC UA",
 }: MesWritePanelProps) {
@@ -67,7 +71,7 @@ export function MesWritePanel({
           </div>
         </div>
 
-        <form onSubmit={onSubmit} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <form onSubmit={onSubmit} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <MesField
             label="Numero Ordine"
             value={numeroOrdine}
@@ -76,29 +80,36 @@ export function MesWritePanel({
             placeholder="es. ORD-2026-001"
           />
           <MesField
-            label="Commessa"
-            value={commessa}
-            onChange={onCommessaChange}
+            label="Lavorazione"
+            value={Lavorazione}
+            onChange={onLavorazioneChange}
             disabled={locked}
             placeholder="es. CMMS-998"
           />
+          <MesField
+            label="Quantità Produzione"
+            value={quantita}
+            onChange={onQuantitaChange}
+            disabled={locked}
+            placeholder="es. 100"
+          />
 
           {machineRunning && (
-            <div role="alert" className="sm:col-span-2 text-xs font-semibold bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2 rounded-lg">
-              Macchina in lavorazione (RUN): la scrittura dei parametri è bloccata finché non si ferma.
+            <div role="alert" className="sm:col-span-3 text-xs font-semibold bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2 rounded-lg">
+              Macchina in Lavorazioni (RUN): la scrittura dei parametri è bloccata finché non si ferma.
             </div>
           )}
 
           <button
             type="submit"
             disabled={locked}
-            className="sm:col-span-2 bg-brand-500 hover:bg-brand-600 text-white py-2 rounded-lg text-sm font-semibold transition flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+            className="sm:col-span-3 bg-brand-500 hover:bg-brand-600 text-white py-2 rounded-lg text-sm font-semibold transition flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
           >
             <Send size={16} /> Scrivi Parametri alla Macchina
           </button>
 
           {writeStatus && (
-            <div role="status" className="sm:col-span-2 text-xs text-center font-medium bg-brand-50 p-2.5 rounded-lg border border-brand-100 text-brand-700 flex items-center justify-center gap-2">
+            <div role="status" className="sm:col-span-3 text-xs text-center font-medium bg-brand-50 p-2.5 rounded-lg border border-brand-100 text-brand-700 flex items-center justify-center gap-2">
               <CheckCircle2 size={16} />
               {writeStatus}
             </div>

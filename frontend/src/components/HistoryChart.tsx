@@ -5,7 +5,7 @@ export interface HistoryPoint {
   value: number;
   // Text shown in the tooltip instead of the formatted value (e.g. "ERRORE #3").
   label?: string;
-  // Second tooltip line (e.g. the commessa).
+  // Second tooltip line (e.g. the Lavorazione).
   meta?: string;
 }
 
@@ -459,7 +459,7 @@ export function MachineStateChart({
       states.slice(-shown).flatMap((s) => {
         const level = STATE_LEVEL[s.state];
         const label = s.state === "alarm" ? `ERRORE #${s.code}` : STATE_TEXT[s.state];
-        const meta = s.job || "Senza commessa";
+        const meta = s.job || "Senza Lavorazione";
         return [
           { t: s.from, value: level, label, meta },
           { t: s.to, value: level, label, meta },

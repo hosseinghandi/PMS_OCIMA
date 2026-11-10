@@ -24,7 +24,7 @@ export type MachineSnapshot = {
   fineCiclo: boolean;
 };
 
-// Compact row: t=time(ms) p=total l=plateau s=run d=drift a=alarm i=cycle start f=cycle end j=commessa
+// Compact row: t=time(ms) p=total l=plateau s=run d=drift a=alarm i=cycle start f=cycle end j=Lavorazione
 export type Row = {
   t: number;
   p: number | null;
@@ -98,10 +98,13 @@ export class DataStore {
   private settingsPath = "";
   private jobsPath = "";
   private jobMeta: JobMeta = {};
-  // The machine always works on a commessa: the last one it reported stays current.
+  private cycleProductionPath = "";
+  // Tracks which cycles are marked as production: { Lavorazione: { [startTimeStr]: boolean } }
+  private cycleProduction: Record<string, Record<string, boolean>> = {};
+  // The machine always works on a Lavorazione: the last one it reported stays current.
   private activeJob = "";
   private lastReported: string | null = null;
-  // Machine report of a commessa the user deleted; it is ignored until the machine reports another.
+  // Machine report of a Lavorazione the user deleted; it is ignored until the machine reports another.
   private dismissed: string | null = null;
   private pending: Row[] = [];
   private lastRow: Row | null = null;
@@ -151,7 +154,7 @@ export class DataStore {
     this.flush();
 
     // Never overwrite files already present in the destination: those are adopted as-is.
-    for (const name of ["samples.jsonl", "settings.json", "jobs.json"]) {
+    for (const name of ["samples.jsonl", "settings.json", "jobs.json", "cycle-production.json"]) {
       const from = path.join(this.directory, name);
       const to = path.join(next, name);
       if (fs.existsSync(from) && !fs.existsSync(to)) {
@@ -174,9 +177,11 @@ export class DataStore {
     this.samplesPath = path.join(directory, "samples.jsonl");
     this.settingsPath = path.join(directory, "settings.json");
     this.jobsPath = path.join(directory, "jobs.json");
+    this.cycleProductionPath = path.join(directory, "cycle-production.json");
     this.jobMeta = this.readJobMeta();
+    this.cycleProduction = this.readCycleProduction();
     this.lastReported = null;
-    // After a restart, carry on with the commessa that was current before.
+    // After a restart, carry on with the Lavorazione that was current before.
     this.activeJob =
       Object.keys(this.jobMeta).sort((a, b) => this.jobMeta[b].lastSeen - this.jobMeta[a].lastSeen)[0] ?? "";
     this.sampleBytes = fs.existsSync(this.samplesPath)
@@ -193,29 +198,46 @@ export class DataStore {
     }
   }
 
+  private readCycleProduction(): Record<string, Record<string, boolean>> {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.cycleProductionPath, "utf8"));
+      return parsed && typeof parsed === "object" ? (parsed as Record<string, Record<string, boolean>>) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private saveCycleProduction(): void {
+    try {
+      fs.writeFileSync(this.cycleProductionPath, JSON.stringify(this.cycleProduction), "utf8");
+    } catch (error) {
+      console.error("Could not save cycle production state:", error);
+    }
+  }
+
   /**
-   * Records which commessa the machine has loaded; later samples are tagged with it.
-   * An empty value keeps the previous commessa, so samples are never left without one.
+   * Records which Lavorazione the machine has loaded; later samples are tagged with it.
+   * An empty value keeps the previous Lavorazione, so samples are never left without one.
    */
   setActiveJob(job: JobInfo | null): void {
-    const commessa = job?.commessa.trim().slice(0, 64) ?? "";
-    if (!job || !commessa) return;
+    const Lavorazione = job?.Lavorazione.trim().slice(0, 64) ?? "";
+    if (!job || !Lavorazione) return;
     const ordine = job.numeroOrdine.trim().slice(0, 64);
     const qta = job.quantitaRichiesta.trim().slice(0, 32);
-    const key = `${commessa}\u0000${ordine}\u0000${qta}`;
+    const key = `${Lavorazione}\u0000${ordine}\u0000${qta}`;
     if (key === this.lastReported) return;
     const first = this.lastReported === null;
     this.lastReported = key;
     if (key === this.dismissed) return;
     this.dismissed = null;
     // After a restart the stored details win: they may have been edited by the user.
-    if (first && commessa === this.activeJob && this.jobMeta[commessa]) return;
-    this.activeJob = commessa;
-    this.jobMeta[commessa] = { ordine, qta, lastSeen: Date.now() };
+    if (first && Lavorazione === this.activeJob && this.jobMeta[Lavorazione]) return;
+    this.activeJob = Lavorazione;
+    this.jobMeta[Lavorazione] = { ordine, qta, lastSeen: Date.now() };
     const keys = Object.keys(this.jobMeta);
     if (keys.length > 1000) {
       keys
-        .filter((name) => name !== commessa)
+        .filter((name) => name !== Lavorazione)
         .sort((a, b) => this.jobMeta[a].lastSeen - this.jobMeta[b].lastSeen)
         .slice(0, keys.length - 1000)
         .forEach((name) => delete this.jobMeta[name]);
@@ -231,13 +253,13 @@ export class DataStore {
     }
   }
 
-  jobs(query: { search?: string; commessa?: string; from?: number; to?: number } = {}): JobsResult {
+  jobs(query: { search?: string; Lavorazione?: string; from?: number; to?: number } = {}): JobsResult {
     const { rows, live } = this.liveRows();
     const lo = query.from ?? -Infinity;
     const hi = query.to ?? Infinity;
     const inRange = lo === -Infinity && hi === Infinity ? rows : rows.filter((row) => row.t >= lo && row.t <= hi);
     const liveJob = live && inRange.length && inRange[inRange.length - 1] === rows[rows.length - 1] ? (rows[rows.length - 1].j ?? "") : null;
-    return analyzeJobs(inRange, this.jobMeta, query, liveJob);
+    return analyzeJobs(inRange, this.jobMeta, query, liveJob, (lavorazione, cycleStart) => this.getCycleProduction(lavorazione, cycleStart));
   }
 
   private rewriteRows(kept: Row[]): void {
@@ -249,25 +271,25 @@ export class DataStore {
     this.rowsCache = kept;
   }
 
-  /** Removes a commessa completely: its samples and its saved details. */
-  deleteJob(commessa: string): number {
-    const removed = this.removeSamples(commessa);
-    if (commessa in this.jobMeta) {
-      delete this.jobMeta[commessa];
+  /** Removes a Lavorazione completely: its samples and its saved details. */
+  deleteJob(Lavorazione: string): number {
+    const removed = this.removeSamples(Lavorazione);
+    if (Lavorazione in this.jobMeta) {
+      delete this.jobMeta[Lavorazione];
       this.saveJobMeta();
     }
-    if (commessa === this.activeJob) {
-      // The machine may still report this commessa: ignore it until a different one is loaded.
+    if (Lavorazione === this.activeJob) {
+      // The machine may still report this Lavorazione: ignore it until a different one is loaded.
       this.dismissed = this.lastReported;
       this.activeJob = "";
     }
     return removed;
   }
 
-  /** Clears the recorded values of a commessa but keeps the commessa itself. */
-  resetJob(commessa: string): number {
-    const removed = this.removeSamples(commessa);
-    const known = this.jobMeta[commessa];
+  /** Clears the recorded values of a Lavorazione but keeps the Lavorazione itself. */
+  resetJob(Lavorazione: string): number {
+    const removed = this.removeSamples(Lavorazione);
+    const known = this.jobMeta[Lavorazione];
     if (known) {
       known.lastSeen = Date.now();
       this.saveJobMeta();
@@ -275,10 +297,10 @@ export class DataStore {
     return removed;
   }
 
-  private removeSamples(commessa: string): number {
+  private removeSamples(Lavorazione: string): number {
     this.flush();
     const rows = this.readRows();
-    const kept = rows.filter((row) => (row.j ?? "") !== commessa);
+    const kept = rows.filter((row) => (row.j ?? "") !== Lavorazione);
     const removed = rows.length - kept.length;
     if (removed) this.rewriteRows(kept);
     // The next poll writes a fresh row so the live view carries on from here.
@@ -287,27 +309,27 @@ export class DataStore {
   }
 
   /**
-   * Changes the details of a commessa. Renaming moves its samples under the new name;
-   * if that name already exists the two are merged. The commessa loaded on the machine can
+   * Changes the details of a Lavorazione. Renaming moves its samples under the new name;
+   * if that name already exists the two are merged. The Lavorazione loaded on the machine can
    * be renamed too: later samples are tagged with the new name.
    */
-  editJob(commessa: string, changes: { commessa?: string; ordine?: string; qta?: string }): void {
-    const name = (changes.commessa ?? commessa).trim().slice(0, 64);
-    if (!name) throw new Error("Il nome della commessa non può essere vuoto.");
-    const old = this.jobMeta[commessa];
+  editJob(Lavorazione: string, changes: { Lavorazione?: string; ordine?: string; qta?: string }): void {
+    const name = (changes.Lavorazione ?? Lavorazione).trim().slice(0, 64);
+    if (!name) throw new Error("Il nome della Lavorazione non può essere vuoto.");
+    const old = this.jobMeta[Lavorazione];
     const target = this.jobMeta[name];
     const ordine = (changes.ordine ?? old?.ordine ?? "").trim().slice(0, 64);
     const qta = (changes.qta ?? old?.qta ?? "").trim().slice(0, 32);
-    const renamed = name !== commessa;
+    const renamed = name !== Lavorazione;
     if (renamed) {
       this.flush();
       const rows = this.readRows();
-      if (!rows.some((row) => row.j === commessa) && !old) throw new Error("Commessa non trovata.");
-      this.rewriteRows(rows.map((row) => (row.j === commessa ? { ...row, j: name } : row)));
-      delete this.jobMeta[commessa];
+      if (!rows.some((row) => row.j === Lavorazione) && !old) throw new Error("Lavorazione non trovata.");
+      this.rewriteRows(rows.map((row) => (row.j === Lavorazione ? { ...row, j: name } : row)));
+      delete this.jobMeta[Lavorazione];
       this.lastRow = null;
-      // New samples of the loaded commessa carry on under the new name.
-      if (commessa === this.activeJob) this.activeJob = name;
+      // New samples of the loaded Lavorazione carry on under the new name.
+      if (Lavorazione === this.activeJob) this.activeJob = name;
     }
     this.jobMeta[name] = {
       ordine,
@@ -315,6 +337,34 @@ export class DataStore {
       lastSeen: Math.max(old?.lastSeen ?? 0, target?.lastSeen ?? 0, 1),
     };
     this.saveJobMeta();
+  }
+
+  /**
+   * Toggles whether a specific cycle of a Lavorazione is counted as production.
+   */
+  toggleCycleProduction(Lavorazione: string, cycleStart: number, isProduction: boolean): void {
+    console.log(`[DataStore] Toggling cycle production: ${Lavorazione} @ ${cycleStart} = ${isProduction}`);
+    if (!this.cycleProduction[Lavorazione]) {
+      this.cycleProduction[Lavorazione] = {};
+    }
+    const key = String(cycleStart);
+    if (isProduction) {
+      this.cycleProduction[Lavorazione][key] = true;
+    } else {
+      delete this.cycleProduction[Lavorazione][key];
+    }
+    this.saveCycleProduction();
+    console.log(`[DataStore] Cycle production state:`, this.cycleProduction[Lavorazione]);
+  }
+
+  /**
+   * Gets the production state of a cycle. Defaults to true if not explicitly set to false.
+   */
+  getCycleProduction(Lavorazione: string, cycleStart: number): boolean {
+    const key = String(cycleStart);
+    const result = this.cycleProduction[Lavorazione]?.[key] !== false;
+    console.log(`[DataStore.getCycleProduction] ${Lavorazione}@${key}: ${result} (state=${this.cycleProduction[Lavorazione]?.[key]})`);
+    return result;
   }
 
   /**
@@ -380,13 +430,13 @@ export class DataStore {
 
   record(data: MachineSnapshot, now = Date.now()): void {
     this.lastTick = now;
-    // Without a known commessa a sample cannot be attributed to anything.
+    // Without a known Lavorazione a sample cannot be attributed to anything.
     if (!this.activeJob) return;
     const row = toRow(data, now, this.activeJob);
 
     if (!isActive(row)) {
       // Machine off: nothing is saved, except the single row that closes the work period
-      // (or marks a new commessa) so the end of the activity is never lost.
+      // (or marks a new Lavorazione) so the end of the activity is never lost.
       let last = this.lastRow;
       if (!last) {
         const rows = this.readRows();
@@ -473,8 +523,8 @@ export class DataStore {
         // Skip a damaged line (e.g. after an unclean shutdown).
       }
     }
-    // Older recordings left samples without a commessa while the machine was stopped:
-    // they belong to the commessa that was current at that moment.
+    // Older recordings left samples without a Lavorazione while the machine was stopped:
+    // they belong to the Lavorazione that was current at that moment.
     let current: string | undefined;
     for (const row of rows) {
       if (row.j) current = row.j;
@@ -489,7 +539,7 @@ export class DataStore {
   }
 
   /**
-   * Machine state and commessa timelines for a time range (null edge = open).
+   * Machine state and Lavorazione timelines for a time range (null edge = open).
    * Time between two samples gets the state of the earlier one; gaps (app closed,
    * machine unreachable) are left blank.
    */

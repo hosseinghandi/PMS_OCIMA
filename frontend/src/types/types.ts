@@ -12,7 +12,8 @@ export interface MESDataFromMachine {
 
 export interface MESDataToMachine {
   numeroOrdine: string;
-  commessa: string;
+  Lavorazione: string;
+  quantita: string | number;
 }
 
 export type MachineState = "run" | "stop" | "alarm";
@@ -38,9 +39,11 @@ export interface Timeline {
 }
 
 export interface JobSummary {
-  commessa: string;
+  Lavorazione: string;
   ordine: string;
-  qtaRichiesta: string;
+  qtaRichiesta: string | number;
+  qtaProdotta: number;
+  stato: "in corso" | "finished" | "stopped";
   firstSeen: number;
   lastSeen: number;
   workMs: number;
@@ -60,7 +63,8 @@ export interface JobCycle {
   start: number;
   end: number;
   durationMs: number;
-  live?: boolean;
+  live?: boolean;
+  isProduction?: boolean;
 }
 
 export interface JobEvent {

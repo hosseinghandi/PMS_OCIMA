@@ -3,7 +3,7 @@ export type Tab = "control" | "jobs" | "analysis";
 
 export const tabTitles: Record<Tab, string> = {
   control: "Controllo macchina",
-  jobs: "Commesse",
+  jobs: "Lavorazioni",
   analysis: "Analisi dati",
 };
 
@@ -47,7 +47,7 @@ export const machines: MachineConfig[] = [
     defaultIp: "192.168.200.10",
     defaultPort: 5000,
     portLabel: "Porta agente MTConnect",
-    writeChannel: "Commessa salvata sul PC (sola lettura dalla macchina)",
+    writeChannel: "Lavorazione salvata sul PC (sola lettura dalla macchina)",
     hasCycleSignals: false,
     lockWhileRunning: false,
   },

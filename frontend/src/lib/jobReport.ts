@@ -1,7 +1,7 @@
 import { downloadPdf, type PdfSection } from "./pdf";
 import type { JobCycle, JobEvent, JobsResult, JobSummary, StateSegment, Timeline } from "../types/types";
 
-const NO_JOB = "Senza commessa";
+const NO_JOB = "Senza Lavorazione";
 const dateTime = (t: number) => new Date(t).toLocaleString("it-IT");
 const clock = (t: number) => new Date(t).toLocaleTimeString("it-IT");
 
@@ -34,7 +34,7 @@ export interface JobReportData {
   states: StateSegment[];
 }
 
-const jobName = (summary: JobSummary) => summary.commessa || NO_JOB;
+const jobName = (summary: JobSummary) => summary.Lavorazione || NO_JOB;
 const inactiveMs = (states: StateSegment[]) =>
   states.filter((s) => s.state === "stop").reduce((a, s) => a + s.to - s.from, 0);
 
@@ -90,7 +90,7 @@ async function post<T>(dataApi: string, endpoint: string, body: object): Promise
   return result;
 }
 
-// Loads every commessa worked on in the period, with its cycles, events and machine states.
+// Loads every Lavorazione worked on in the period, with its cycles, events and machine states.
 export async function downloadPeriodReport(dataApi: string, period: { from: number; to: number }, machineName: string): Promise<number> {
   const [list, timeline] = await Promise.all([
     post<JobsResult>(dataApi, "jobs", period),
@@ -98,9 +98,9 @@ export async function downloadPeriodReport(dataApi: string, period: { from: numb
   ]);
   const jobs: JobReportData[] = [];
   for (const job of list.jobs) {
-    const states = timeline.states.filter((s) => s.job === job.commessa);
+    const states = timeline.states.filter((s) => s.job === job.Lavorazione);
     if (!states.length) continue;
-    const detail = (await post<JobsResult>(dataApi, "jobs", { ...period, commessa: job.commessa })).detail;
+    const detail = (await post<JobsResult>(dataApi, "jobs", { ...period, Lavorazione: job.Lavorazione })).detail;
     if (detail) jobs.push({ summary: detail.summary, cycles: detail.cycles, events: detail.events, states });
   }
   if (jobs.length) await downloadPeriodPdf(period, jobs, machineName);
@@ -112,8 +112,8 @@ export async function downloadJobPdf(data: JobReportData, machineName: string): 
   const name = jobName(summary);
   await downloadPdf({
     machineName,
-    filename: `commessa-${name.replace(/[^\w-]+/g, "_")}-${fileDate()}.pdf`,
-    title: `Commessa ${name}`,
+    filename: `Lavorazione-${name.replace(/[^\w-]+/g, "_")}-${fileDate()}.pdf`,
+    title: `Lavorazione ${name}`,
     subtitle: `${summary.ordine ? `Ordine ${summary.ordine} · ` : ""}dal ${dateTime(summary.firstSeen)} al ${dateTime(summary.lastSeen)}`,
     summary: [
       { label: "Macchina run time", value: duration(summary.workMs) },
@@ -129,16 +129,16 @@ export async function downloadJobPdf(data: JobReportData, machineName: string): 
   });
 }
 
-// One report for the whole analysis period: a pair of tables for every commessa.
+// One report for the whole analysis period: a pair of tables for every Lavorazione.
 export async function downloadPeriodPdf(period: { from: number; to: number }, jobs: JobReportData[], machineName: string): Promise<void> {
   const total = (pick: (j: JobReportData) => number) => jobs.reduce((a, j) => a + pick(j), 0);
   await downloadPdf({
     machineName,
-    filename: `analisi-commesse-${fileDate()}.pdf`,
-    title: "Analisi commesse",
+    filename: `analisi-Lavorazioni-${fileDate()}.pdf`,
+    title: "Analisi Lavorazioni",
     subtitle: `Dal ${dateTime(period.from)} al ${dateTime(period.to)}`,
     summary: [
-      { label: "Commesse", value: String(jobs.length) },
+      { label: "Lavorazioni", value: String(jobs.length) },
       { label: "Macchina run time", value: duration(total((j) => j.summary.workMs)) },
       { label: "Macchina inattiva", value: duration(total((j) => inactiveMs(j.states))) },
       { label: "Allarmi", value: String(total((j) => j.summary.alarms)) },
@@ -147,6 +147,6 @@ export async function downloadPeriodPdf(period: { from: number; to: number }, jo
     columns: CYCLE_COLUMNS,
     numericColumns: [2],
     columnWidths: COLUMN_WIDTHS,
-    sections: jobs.flatMap((job) => jobSections(job, `Commessa ${jobName(job.summary)}`)),
+    sections: jobs.flatMap((job) => jobSections(job, `Lavorazione ${jobName(job.summary)}`)),
   });
 }

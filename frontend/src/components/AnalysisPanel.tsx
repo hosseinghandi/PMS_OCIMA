@@ -31,7 +31,7 @@ function toInput(t: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-// Time filter used only to build the PDF of the commesse worked on in that period.
+// Time filter used only to build the PDF of the Lavorazioni worked on in that period.
 function PdfExport({ dataApi, machineName, oldest, newest }: { dataApi: string; machineName: string; oldest: number; newest: number }) {
   const [from, setFrom] = useState(toInput(oldest));
   const [to, setTo] = useState(toInput(newest));
@@ -55,7 +55,7 @@ function PdfExport({ dataApi, machineName, oldest, newest }: { dataApi: string; 
     setMessage(null);
     try {
       const count = await downloadPeriodReport(dataApi, { from: start, to: end }, machineName);
-      setMessage(count ? `PDF creato (${count} commesse).` : "Nessuna commessa nel periodo scelto.");
+      setMessage(count ? `PDF creato (${count} Lavorazioni).` : "Nessuna Lavorazione nel periodo scelto.");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Errore.");
     } finally {
@@ -66,7 +66,7 @@ function PdfExport({ dataApi, machineName, oldest, newest }: { dataApi: string; 
   return (
     <div className="flex flex-col gap-2 pt-3 border-t border-line">
       <div className="flex items-center justify-between gap-2">
-        <h4 className="text-xs font-bold uppercase tracking-wide text-muted">PDF commesse del periodo</h4>
+        <h4 className="text-xs font-bold uppercase tracking-wide text-muted">PDF Lavorazioni del periodo</h4>
         <div className="flex gap-1.5">
           {presets.map((preset) => (
             <button
@@ -129,7 +129,7 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
 const fullDate = (t: number) =>
   new Date(t).toLocaleString("it-IT", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
-// Shows what is stored (period, samples, commesse, disk use) and lets the user export a period.
+// Shows what is stored (period, samples, Lavorazioni, disk use) and lets the user export a period.
 function AvailableData({ dataApi, machineName, timeline }: { dataApi: string; machineName: string; timeline: Timeline }) {
   const { storage, jobs } = timeline;
   const { oldest, newest } = storage;
@@ -150,7 +150,7 @@ function AvailableData({ dataApi, machineName, timeline }: { dataApi: string; ma
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
             <Stat label="Intervallo" value={fmtDuration(newest - oldest)} />
             <Stat label="Campioni" value={storage.totalSamples.toLocaleString("it-IT")} />
-            <Stat label="Commesse" value={String(jobs.filter((j) => j.job).length)} />
+            <Stat label="Lavorazioni" value={String(jobs.filter((j) => j.job).length)} />
             <Stat label="Archivio" value={`${fmtMb(storage.usedBytes)} / ${fmtMb(storage.maxBytes)} MB`} hint="oltre il limite i dati più vecchi vengono eliminati" />
           </div>
           <div className="h-1.5 rounded-full bg-canvas overflow-hidden">

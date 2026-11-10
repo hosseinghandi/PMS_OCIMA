@@ -45,7 +45,7 @@ export function toSample(row: Row, value: number): Sample {
   return { id: row.t, t: row.t, timestamp: new Date(row.t).toISOString(), value, job: row.j ?? "" };
 }
 
-/** History of one signal: a sample is kept when its value or the commessa changes. */
+/** History of one signal: a sample is kept when its value or the Lavorazione changes. */
 export function tagSamples(rows: Row[], tag: TrackedTag): Sample[] {
   const out: Sample[] = [];
   let previous: number | undefined;

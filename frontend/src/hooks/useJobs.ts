@@ -12,7 +12,7 @@ async function post<T>(dataApi: string, endpoint: string, body: object): Promise
   return result;
 }
 
-// Selected commessa is "" for samples recorded without a job, so null means "none selected".
+// Selected Lavorazione is "" for samples recorded without a job, so null means "none selected".
 export function useJobs(dataApi: string, search: string, selected: string | null) {
   const [result, setResult] = useState<JobsResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -22,7 +22,7 @@ export function useJobs(dataApi: string, search: string, selected: string | null
     let cancelled = false;
     const load = async () => {
       try {
-        const body = await post<JobsResult>(dataApi, "jobs", { search, commessa: selected ?? undefined });
+        const body = await post<JobsResult>(dataApi, "jobs", { search, Lavorazione: selected ?? undefined });
         if (!cancelled) {
           setResult(body);
           setError(null);
@@ -41,24 +41,39 @@ export function useJobs(dataApi: string, search: string, selected: string | null
     };
   }, [dataApi, search, selected, reloadKey]);
 
-  const deleteJob = useCallback(async (commessa: string, password: string) => {
-    await post(dataApi, "delete-job", { commessa, password });
+  const deleteJob = useCallback(async (Lavorazione: string, password: string) => {
+    await post(dataApi, "delete-job", { Lavorazione, password });
     setReloadKey((key) => key + 1);
   }, [dataApi]);
 
-  const resetJob = useCallback(async (commessa: string, password: string) => {
-    await post(dataApi, "reset-job", { commessa, password });
+  const resetJob = useCallback(async (Lavorazione: string, password: string) => {
+    await post(dataApi, "reset-job", { Lavorazione, password });
     setReloadKey((key) => key + 1);
   }, [dataApi]);
 
   // Errors are thrown so the edit dialog can show them.
   const editJob = useCallback(
-    async (commessa: string, changes: { newCommessa: string; ordine: string }) => {
-      await post(dataApi, "edit-job", { commessa, ...changes });
+    async (Lavorazione: string, changes: { newLavorazione?: string; ordine?: string; qtaRichiesta?: string | number; stato?: "in corso" | "finished" | "stopped" }) => {
+      await post(dataApi, "edit-job", { Lavorazione, ...changes });
       setReloadKey((key) => key + 1);
     },
     [dataApi],
   );
 
-  return { result, error, deleteJob, resetJob, editJob };
+  const toggleCycleProduction = useCallback(
+    async (Lavorazione: string, cycleStart: number, isProduction: boolean) => {
+      try {
+        console.log("Toggling cycle production:", { Lavorazione, cycleStart, isProduction });
+        const result = await post(dataApi, "toggle-cycle-production", { Lavorazione, cycleStart, isProduction });
+        console.log("Toggle result:", result);
+        setReloadKey((key) => key + 1);
+      } catch (err) {
+        console.error("Toggle error:", err);
+        throw err;
+      }
+    },
+    [dataApi],
+  );
+
+  return { result, error, deleteJob, resetJob, editJob, toggleCycleProduction };
 }

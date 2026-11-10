@@ -45,8 +45,8 @@ export class QgrindManager {
   private lastError: string | null = null;
   private latest: QgrindSnapshot | null = null;
   private previousRun = false;
-  // The machine cannot report the commessa: it is typed by the operator, like on Delta.
-  private job = { numeroOrdine: "", commessa: "", quantitaRichiesta: "" };
+  // The machine cannot report the Lavorazione: it is typed by the operator, like on Delta.
+  private job = { numeroOrdine: "", Lavorazione: "", quantitaRichiesta: "" };
   private ip: string | null = DEFAULT_IP;
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
@@ -103,13 +103,13 @@ export class QgrindManager {
     };
   }
 
-  // Nothing is sent to the machine: the job is only stored, so analysis can group the data by commessa.
+  // Nothing is sent to the machine: the job is only stored, so analysis can group the data by Lavorazione.
   write(data: unknown) {
     const input = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
     const text = (value: unknown) => (typeof value === "string" ? value : "");
     this.job = {
       numeroOrdine: text(input.numeroOrdine),
-      commessa: text(input.commessa),
+      Lavorazione: text(input.Lavorazione),
       quantitaRichiesta: '',
     };
     this.store.setActiveJob(this.job);

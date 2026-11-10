@@ -5,10 +5,10 @@ const MAX_CYCLE_MS = 6 * 60 * 60 * 1000;
 const MAX_CYCLES_LISTED = 1000;
 const MAX_EVENTS_LISTED = 500;
 
-export type JobInfo = { commessa: string; numeroOrdine: string; quantitaRichiesta: string };
+export type JobInfo = { Lavorazione: string; numeroOrdine: string; quantitaRichiesta: string };
 export type JobMeta = Record<string, { ordine: string; qta: string; lastSeen: number }>;
 
-export type JobCycle = { start: number; end: number; durationMs: number; live?: boolean };
+export type JobCycle = { start: number; end: number; durationMs: number; live?: boolean; isProduction?: boolean };
 
 export type JobEvent = {
   t: number;
@@ -17,7 +17,7 @@ export type JobEvent = {
 };
 
 export type JobSummary = {
-  commessa: string;
+  Lavorazione: string;
   ordine: string;
   qtaRichiesta: string;
   firstSeen: number;
@@ -55,12 +55,14 @@ type Group = {
  * `rows` may end with a synthetic row at "now" (see DataStore): it extends the time
  * of the job still running, so the figures grow in real time instead of at the next change.
  * `liveJob` is the job on the machine right now, or null when the machine is not reporting.
+ * `getCycleProduction` is an optional callback to get production state for a cycle.
  */
 export function analyzeJobs(
   rows: Row[],
   meta: JobMeta,
-  query: { search?: string; commessa?: string },
+  query: { search?: string; Lavorazione?: string },
   liveJob: string | null = null,
+  getCycleProduction?: (Lavorazione: string, cycleStart: number) => boolean,
 ): JobsResult {
   const groups = new Map<string, Group>();
 
@@ -70,7 +72,7 @@ export function analyzeJobs(
     if (!g) {
       g = {
         summary: {
-          commessa: key,
+          Lavorazione: key,
           ordine: meta[key]?.ordine ?? "",
           qtaRichiesta: meta[key]?.qta ?? "",
           firstSeen: row.t,
@@ -160,7 +162,10 @@ export function analyzeJobs(
           g.summary.minCycleMs === null ? durationMs : Math.min(g.summary.minCycleMs, durationMs);
         g.summary.maxCycleMs =
           g.summary.maxCycleMs === null ? durationMs : Math.max(g.summary.maxCycleMs, durationMs);
-        g.cycleList.push({ start: g.cycleStart, end: cur.t, durationMs });
+        const cycleKey = cur.j ?? "";
+        const isProduction = getCycleProduction ? getCycleProduction(cycleKey, g.cycleStart) : true;
+        console.log(`[JobAnalysis] Cycle ${g.cycleStart}: isProduction=${isProduction}`);
+        g.cycleList.push({ start: g.cycleStart, end: cur.t, durationMs, isProduction });
         if (g.cycleList.length > MAX_CYCLES_LISTED) g.cycleList.shift();
       }
       g.cycleStart = null;
@@ -173,7 +178,7 @@ export function analyzeJobs(
     }
   }
   const last = rows[rows.length - 1];
-  // A commessa with saved details but no samples (e.g. just reset) still exists, with zeroed values.
+  // A Lavorazione with saved details but no samples (e.g. just reset) still exists, with zeroed values.
   for (const [key, info] of Object.entries(meta)) {
     if (!groups.has(key)) group({ t: info.lastSeen, j: key } as Row);
   }
@@ -196,24 +201,27 @@ export function analyzeJobs(
     .filter(
       (s) =>
         !needle ||
-        s.commessa.toLowerCase().includes(needle) ||
+        s.Lavorazione.toLowerCase().includes(needle) ||
         s.ordine.toLowerCase().includes(needle),
     )
     .sort((a, b) => Number(b.live) - Number(a.live) || b.lastSeen - a.lastSeen)
     .slice(0, 200);
 
   let detail: JobsResult["detail"] = null;
-  if (query.commessa !== undefined) {
-    const g = groups.get(query.commessa);
+  if (query.Lavorazione !== undefined) {
+    const g = groups.get(query.Lavorazione);
     if (g) {
       const cycles = [...g.cycleList].reverse();
       // The cycle in progress is shown right away, with its duration growing live.
       if (g.summary.live && g.summary.running && g.cycleStart !== null && endT - g.cycleStart <= MAX_CYCLE_MS) {
+        const isProduction = getCycleProduction ? getCycleProduction(query.Lavorazione, g.cycleStart) : true;
+        console.log(`[JobAnalysis] Live cycle ${g.cycleStart}: isProduction=${isProduction}`);
         cycles.unshift({
           start: g.cycleStart,
           end: endT,
           durationMs: Math.max(0, endT - g.cycleStart),
           live: true,
+          isProduction,
         });
       }
       detail = { summary: g.summary, cycles, events: [...g.events].reverse() };

@@ -212,7 +212,7 @@ export async function startServer(options: StartServerOptions = {}) {
             success: true,
             ...store.jobs({
               search: typeof input.search === "string" ? input.search.slice(0, 100) : undefined,
-              commessa: typeof input.commessa === "string" ? input.commessa : undefined,
+              Lavorazione: typeof input.Lavorazione === "string" ? input.Lavorazione : undefined,
               from: num(input.from),
               to: num(input.to),
             }),
@@ -220,7 +220,7 @@ export async function startServer(options: StartServerOptions = {}) {
           break;
         case "/api/data/delete-job":
         case "/api/data/reset-job": {
-          if (typeof input.commessa !== "string") throw new Error("Commessa non valida.");
+          if (typeof input.Lavorazione !== "string") throw new Error("Lavorazione non valida.");
           if (!passwordMatches(input.password)) {
             sendJson(response, 403, { success: false, message: "Password errata." });
             return;
@@ -229,19 +229,28 @@ export async function startServer(options: StartServerOptions = {}) {
             success: true,
             removed:
               route === "/api/data/delete-job"
-                ? store.deleteJob(input.commessa)
-                : store.resetJob(input.commessa),
+                ? store.deleteJob(input.Lavorazione)
+                : store.resetJob(input.Lavorazione),
           };
           break;
         }
         case "/api/data/edit-job": {
-          if (typeof input.commessa !== "string") throw new Error("Commessa non valida.");
+          if (typeof input.Lavorazione !== "string") throw new Error("Lavorazione non valida.");
           const text = (value: unknown) => (typeof value === "string" ? value : undefined);
-          store.editJob(input.commessa, {
-            commessa: text(input.newCommessa),
+          store.editJob(input.Lavorazione, {
+            Lavorazione: text(input.newLavorazione),
             ordine: text(input.ordine),
             qta: text(input.qta),
           });
+          result = { success: true };
+          break;
+        }
+        case "/api/data/toggle-cycle-production": {
+          if (typeof input.Lavorazione !== "string") throw new Error("Lavorazione non valida.");
+          if (typeof input.cycleStart !== "number") throw new Error("Cycle start time non valido.");
+          if (typeof input.isProduction !== "boolean") throw new Error("isProduction deve essere booleano.");
+          console.log("Toggle cycle production request:", { Lavorazione: input.Lavorazione, cycleStart: input.cycleStart, isProduction: input.isProduction });
+          store.toggleCycleProduction(input.Lavorazione, input.cycleStart, input.isProduction);
           result = { success: true };
           break;
         }

@@ -6,7 +6,7 @@ import { MachineWorkspace } from "./MachineWorkspace";
 
 const tabs = [
   { id: "control", label: "Controllo", icon: Gauge },
-  { id: "jobs", label: "Commesse", icon: ClipboardList },
+  { id: "jobs", label: "Lavorazioni", icon: ClipboardList },
   { id: "analysis", label: "Analisi", icon: BarChart3 },
 ] as const;
 
