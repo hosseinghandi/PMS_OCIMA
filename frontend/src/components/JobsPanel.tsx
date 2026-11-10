@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { ArrowLeft, ClipboardList, FileDown, Pencil, RotateCcw, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, ClipboardList, FileDown, ListOrdered, Pencil, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { AddJobDialog, type AddJobValues } from "./AddJobDialog";
+import { QueueOrderDialog } from "./QueueOrderDialog";
 import { downloadJobPdf } from "../lib/jobReport";
-import { useJobs } from "../hooks/useJobs";
+import { useJobs, isExcess } from "../hooks/useJobs";
 import { useTimeline } from "../hooks/useTimeline";
 import { MachineStateChart } from "./HistoryChart";
 import type { JobEvent, JobSummary } from "../types/types";
@@ -115,7 +117,6 @@ function EditJobDialog({
   const [name, setName] = useState(job.Lavorazione);
   const [ordine, setOrdine] = useState(job.ordine);
   const [qtaRichiesta, setQtaRichiesta] = useState(String(job.qtaRichiesta));
-  const [stato, setStato] = useState<"in corso" | "finished" | "stopped">(job.stato);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const trimmed = name.trim();
@@ -131,8 +132,7 @@ function EditJobDialog({
       await onSave({ 
         newLavorazione: trimmed !== job.Lavorazione ? trimmed : undefined,
         ordine: ordine !== job.ordine ? ordine : undefined,
-        qtaRichiesta: qtaRichiesta !== String(job.qtaRichiesta) ? Number(qtaRichiesta) || qtaRichiesta : undefined,
-        stato: stato !== job.stato ? stato : undefined,
+        qtaRichiesta: qtaRichiesta !== String(job.qtaRichiesta) ? qtaRichiesta : undefined,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Errore.");
@@ -158,15 +158,7 @@ function EditJobDialog({
         </label>
         <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
           Quantità Richiesta
-          <input className={field} type="number" value={qtaRichiesta} onChange={(e) => setQtaRichiesta(e.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
-          Stato
-          <select className={field} value={stato} onChange={(e) => setStato(e.target.value as "in corso" | "finished" | "stopped")}>
-            <option value="in corso">In Corso</option>
-            <option value="finished">Completato</option>
-            <option value="stopped">Fermo</option>
-          </select>
+          <input className={field} type="number" min={0} value={qtaRichiesta} onChange={(e) => setQtaRichiesta(e.target.value)} />
         </label>
         {merges && <p className="text-xs text-amber-700">Esiste già una Lavorazione con questo nome: i dati saranno uniti.</p>}
         {error && <p className="text-xs text-red-700">{error}</p>}
@@ -246,14 +238,31 @@ function PasswordDialog({
   );
 }
 
-export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineName: string }) {
+export function JobsPanel({
+  dataApi,
+  machineName,
+  addJob,
+}: {
+  dataApi: string;
+  machineName: string;
+  addJob?: {
+    blockedReason: string | null;
+    onAdd: (values: AddJobValues) => Promise<{ success: boolean; message?: string }>;
+  };
+}) {
+  const [addOpen, setAddOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
-  const { result, error, deleteJob, resetJob, editJob, toggleCycleProduction } = useJobs(dataApi, search, selected);
+  const { result, error, deleteJob, resetJob, editJob, toggleCycleProduction, setQueueOrder, resetQueueOrder } = useJobs(dataApi, search, selected);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const queueItems = (result?.jobs ?? [])
+    .filter((j) => j.queuePosition > 0)
+    .sort((a, b) => a.queuePosition - b.queuePosition)
+    .map((j) => ({ name: j.Lavorazione, ordine: j.ordine, produced: j.qtaProdotta, target: String(j.qtaRichiesta || "") }));
+  const hasManual = (result?.jobs ?? []).some((j) => j.manual && j.queuePosition > 0);
   const [editing, setEditing] = useState<JobSummary | null>(null);
   const [protectedAction, setProtectedAction] = useState<{ kind: "delete" | "reset"; job: JobSummary } | null>(null);
   const { timeline } = useTimeline(dataApi, NO_FILTER);
-  console.log(result)
   const passwordDialog = protectedAction && (
     <PasswordDialog
       key={`${protectedAction.kind}-${protectedAction.job.Lavorazione}`}
@@ -301,7 +310,6 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
     const detail = result?.detail;
     const summary = detail?.summary;
     const jobStates = (timeline?.states ?? []).filter((seg) => seg.job === selected);
-    console.log("Cycles from API:", detail?.cycles);
     return (
       <section className="flex flex-col gap-4">
       {dialog}
@@ -318,19 +326,14 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
           <p className="text-sm text-muted">Caricamento…</p>
         ) : (
           <>
-            {(() => {
-              const prodCount = detail.cycles.filter(c => c.isProduction !== false).length;
-              const target = typeof summary.qtaRichiesta === "string" ? parseInt(summary.qtaRichiesta) : summary.qtaRichiesta;
-              return prodCount > target && target > 0 ? (
-                <div className="bg-red-50 border border-red-300 rounded-lg p-3 flex items-start gap-2">
-                  <span className="text-red-600 font-bold">⚠</span>
-                  <div>
-                    <p className="text-sm font-semibold text-red-700">Produzione eccede il target</p>
-                    <p className="text-xs text-red-600">{prodCount} cicli _ {target} richiesti</p>
-                  </div>
-                </div>
-              ) : null;
-            })()}
+            {isExcess(summary) && (
+              <div className="bg-red-50 border border-red-300 rounded-lg p-3 flex items-start gap-2">
+                <span className="text-red-600 font-bold">⚠</span>
+                <p className="text-sm font-semibold text-red-700">
+                  Produzione oltre il richiesto: {summary.qtaProdotta} / {summary.qtaRichiesta}
+                </p>
+              </div>
+            )}
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <div className="flex items-center gap-3">
@@ -369,26 +372,33 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              {(() => {
-                const prodCount = detail.cycles.filter(c => c.isProduction !== false).length;
-                const target = typeof summary.qtaRichiesta === "string" ? parseInt(summary.qtaRichiesta) : summary.qtaRichiesta;
-                return <Stat highlight title="Produzione" value={`${prodCount}/${target}`} sub="prodotti / richiesti" />;
-              })()}
+              <Stat highlight title="Produzione" value={`${summary.qtaProdotta}/${summary.qtaRichiesta || "—"}`} sub="prodotti / richiesti" />
               <Stat
                 title="Allarmi"
                 value={fmtNumber(summary.alarms)}
                 sub={summary.alarmMs ? `in allarme per ${formatDuration(summary.alarmMs)}` : ""}
                 tone={summary.currentAlarm ? "alarm" : undefined}
               />
-              <Stat title="Cicli completati" value={fmtNumber(summary.cycles)} />
+              <Stat title="Cicli totali" value={fmtNumber(summary.cycles)} sub="inclusi non produzione" />
               <Stat title="Ciclo medio" value={formatDuration(summary.avgCycleMs)} />
             </div>
             <div className="flex flex-col gap-3 h-[calc(100vh-27rem)] min-h-[260px] pb-2">
             <div className="grid grid-cols-1 lg:grid-cols-5 gap-3 flex-[3] min-h-0">
               <div className="lg:col-span-3 min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-6">
                 <h3 className="shrink-0 text-[11px] font-bold uppercase tracking-wide text-muted mb-2">
-                  Cicli (inizio ciclo → stop macchina)
+                  Cicli (inizio ciclo → fine ciclo)
                 </h3>
+                {summary.suspectCycles > 0 && (
+                  <p className="shrink-0 mb-2 flex items-start gap-2 text-xs">
+                    <span className="mt-0.5 min-w-2.5 h-2.5 px-1 
+                    rounded-full bg-yellow-400 text-slate-900 text-[8px] 
+                    font-extrabold flex items-center justify-center">
+                    </span>
+                    <span>
+                      Il giallo indica uno stop sospetto. Verifica se era produzione o no.
+                    </span>
+                  </p>
+                )}
                 {detail.cycles.length ? (
                   <div className="min-h-0 flex-1 overflow-y-auto pr-3 custom-scrollbar">
                   <table className="w-full text-sm font-mono">
@@ -402,7 +412,6 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
                     </thead>
                     <tbody className="divide-y divide-line">
                       {detail.cycles.map((cycle) => {
-                        console.log("Cycle object:", cycle);
                         const isProd = cycle.isProduction !== false;
                         return (
                         <tr
@@ -419,14 +428,22 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
                               fmtClock(cycle.end)
                             )}
                           </td>
-                          <td className="py-2 px-1 text-right font-bold">{formatDuration(cycle.durationMs)}</td>
+                          <td className="py-2 px-1 text-right font-bold">
+                            {cycle.suspect && !isProd && (
+                              <span
+                                title="Stop sospetto: nessun segnale di fine ciclo. Verifica se è produzione."
+                                className="mr-2 inline-flex min-w-2.5 h-2.5 px-1 align-middle rounded-full bg-yellow-400 text-slate-900 text-[10px] font-extrabold items-center justify-center"
+                              >
+                              </span>
+                            )}
+                            {formatDuration(cycle.durationMs)}
+                          </td>
                           <td className="py-2 px-1 text-center">
                             <button
                               type="button"
                               onClick={async (e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
-                                console.log("Button clicked for cycle:", { Lavorazione: summary.Lavorazione, cycleStart: cycle.start, currentIsProduction: isProd, willSend: !isProd });
                                 try {
                                   await toggleCycleProduction(summary.Lavorazione, cycle.start, !isProd);
                                 } catch (err) {
@@ -434,7 +451,7 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
                                   alert(`Errore: ${err instanceof Error ? err.message : "Non riuscito a aggiornare"}`);
                                 }
                               }}
-                              className={`px-2 py-0.5 rounded text-xs font-semibold transition cursor-pointer border ${
+                              className={`px-2 py-0.5 w-full rounded text-xs font-semibold transition cursor-pointer border ${
                                 isProd
                                   ? "bg-green-100 text-green-700 border-green-300 hover:bg-green-200"
                                   : "bg-red-100 text-red-700 border-red-300 hover:bg-red-200"
@@ -515,20 +532,88 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
           </div>
         </div>
 
-        <div className="relative w-full sm:w-80">
-          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-          <input
-            type="search"
-            aria-label="Cerca Lavorazione"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Cerca Lavorazione o ordine..."
-            className="w-full bg-white border border-line rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 shadow-xs"
-          />
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          {addJob && (
+            <button
+              type="button"
+              disabled={!!addJob.blockedReason}
+              title={addJob.blockedReason ?? undefined}
+              onClick={() => setAddOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold bg-brand-500 text-white hover:bg-brand-600 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs"
+            >
+              <Plus size={15} /> Aggiungi Lavorazione
+            </button>
+          )}
+          <div className="relative w-full sm:w-72">
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+            <input
+              type="search"
+              aria-label="Cerca Lavorazione"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Cerca Lavorazione o ordine..."
+              className="w-full bg-white border border-line rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 shadow-xs"
+            />
+          </div>
         </div>
       </div>
+      {addJob?.blockedReason && (
+        <p className="text-xs text-muted">{addJob.blockedReason}</p>
+      )}
+      {addOpen && addJob && <AddJobDialog onClose={() => setAddOpen(false)} onSubmit={addJob.onAdd} />}
 
       {error && <p className="text-sm text-red-700">{error}</p>}
+      {queueItems.length > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-line rounded-lg px-3 py-2 text-xs text-muted">
+          <span className="inline-flex items-center gap-2">
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
+                hasManual ? "bg-amber-100 text-amber-700" : "bg-brand-100 text-brand-700"
+              }`}
+            >
+              {hasManual ? "Ordine manuale" : "Ordine automatico"}
+            </span>
+            {hasManual ? "Coda impostata da te." : "La Lavorazione più vecchia da finire è la prima."}
+          </span>
+          <button
+            type="button"
+            disabled={!!search}
+            title={search ? "Svuota la ricerca per modificare l'ordine" : undefined}
+            onClick={() => setQueueOpen(true)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-line bg-white text-ink font-semibold hover:bg-canvas cursor-pointer disabled:opacity-40 disabled:cursor-default"
+          >
+            <ListOrdered size={13} /> Gestisci ordine
+          </button>
+        </div>
+      )}
+      {queueOpen && (
+        <QueueOrderDialog
+          items={queueItems}
+          hasManual={hasManual}
+          onClose={() => setQueueOpen(false)}
+          onSave={setQueueOrder}
+          onReset={resetQueueOrder}
+        />
+      )}
+      {(result?.jobs ?? []).filter(isExcess).length > 0 && (
+        <div className="bg-red-50 border border-red-300 rounded-lg p-3 flex flex-col gap-2">
+          <p className="text-sm font-bold text-red-700">⚠ Attenzione</p>
+          {(result?.jobs ?? []).filter(isExcess).map((job) => (
+            <div key={job.Lavorazione} className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-red-700">
+                La Lavorazione <b>{label(job)}</b> ha superato la produzione richiesta ({job.qtaProdotta}/{job.qtaRichiesta}).
+              </p>
+              <button
+                type="button"
+                onClick={() => setSelected(job.Lavorazione)}
+                className="px-3 py-1 rounded-lg text-xs font-semibold bg-red-600 text-white hover:bg-red-700 cursor-pointer"
+              >
+                Vai alla Lavorazione
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {!result ? (
         <p className="text-sm text-muted">Caricamento…</p>
       ) : result.jobs.length === 0 ? (
@@ -542,6 +627,7 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-xs uppercase tracking-wide text-muted border-b border-line bg-canvas/50">
+                <th className="px-2 py-3 w-10 text-center font-semibold">#</th>
                 <th className="px-4 py-3 font-semibold">Lavorazione</th>
                 <th className="px-3 py-3 font-semibold">Ordine</th>
                 <th className="px-3 py-3 text-right font-semibold">Produzione</th>
@@ -552,23 +638,50 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {result.jobs.map((job) => (
+              {result.jobs.map((job) => {
+                const inQueue = job.queuePosition > 0;
+                return (
                 <tr
                   key={job.Lavorazione}
                   onClick={() => setSelected(job.Lavorazione)}
-                  className="hover:bg-brand-50/60 cursor-pointer transition-colors"
+                  className={`hover:bg-brand-50/60 cursor-pointer transition-colors ${
+                    job.queuePosition === 1 ? "bg-brand-50/50" : ""
+                  }`}
                 >
+                  <td className="px-2 py-3">
+                    {inQueue ? (
+                      <span
+                        title={job.manual ? "Posizione scelta a mano" : "Ordine automatico (la più vecchia prima)"}
+                        className={`mx-auto w-6 h-6 rounded-full text-[11px] font-extrabold flex items-center justify-center ${
+                          job.queuePosition === 1
+                            ? "bg-brand-500 text-white"
+                            : job.manual
+                              ? "bg-amber-100 text-amber-700 border border-amber-300"
+                              : "bg-canvas text-muted border border-line"
+                        }`}
+                      >
+                        {job.queuePosition}
+                      </span>
+                    ) : (
+                      <span className="block text-center text-muted">—</span>
+                    )}
+                  </td>
                   <td className="px-4 py-3 font-bold text-ink">
                     <span className="inline-flex items-center gap-2">
                       {label(job)}
+                      {job.queuePosition === 1 && (
+                        <span className="px-1.5 py-0.5 rounded bg-brand-100 text-brand-700 text-[10px] font-extrabold uppercase">
+                          In lavoro
+                        </span>
+                      )}
                       <LiveBadge job={job} />
                     </span>
                   </td>
                   <td className="px-3 py-3 font-mono">{job.ordine || "—"}</td>
                   <td className="px-3 py-3 text-right font-mono font-bold">
-                    <span className="text-brand-700">{job.qtaProdotta || job.cycles || 0}</span>
+                    <span className="text-brand-700">{job.qtaProdotta}</span>
                     <span className="text-muted">/</span>
-                    <span>{job.qtaRichiesta || job.cycles || 0}</span>
+                    <span>{job.qtaRichiesta || "—"}</span>
                   </td>
                   <td className="px-3 py-3 text-center">
                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold ${
@@ -578,8 +691,8 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
                         ? "bg-green-100 text-green-700"
                         : "bg-red-100 text-red-700"
                     }`}>
-                      {parseInt(String(job.qtaRichiesta), 10) > 0 && job.cycles > parseInt(String(job.qtaRichiesta), 10) && <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse" />}
-                      {job.stato === "in corso" ? "📌 In Corso" : job.stato === "finished" ? "✓ Finito" : "⏹ Fermo"}
+                      {isExcess(job) && <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse" />}
+                      {job.stato === "in corso" ? "In corso" : job.stato === "finished" ? "Finito" : "Fermo"}
                     </span>
                   </td>
                   <td className="px-3 py-3 text-right font-mono font-bold text-brand-700">
@@ -613,7 +726,8 @@ export function JobsPanel({ dataApi, machineName }: { dataApi: string; machineNa
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

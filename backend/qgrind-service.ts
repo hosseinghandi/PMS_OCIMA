@@ -106,11 +106,12 @@ export class QgrindManager {
   // Nothing is sent to the machine: the job is only stored, so analysis can group the data by Lavorazione.
   write(data: unknown) {
     const input = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
-    const text = (value: unknown) => (typeof value === "string" ? value : "");
+    const text = (value: unknown) =>
+      typeof value === "string" || typeof value === "number" ? String(value) : "";
     this.job = {
       numeroOrdine: text(input.numeroOrdine),
       Lavorazione: text(input.Lavorazione),
-      quantitaRichiesta: '',
+      quantitaRichiesta: text(input.quantita),
     };
     this.store.setActiveJob(this.job);
     return Promise.resolve({ success: true });

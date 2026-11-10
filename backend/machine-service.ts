@@ -32,7 +32,7 @@ const nodeIds = {
   inizioCiclo: "ns=2;s=Tags.InizioCiclo",
   fineCiclo: "ns=2;s=Tags.FineCiclo",
   numeroOrdine: "ns=2;s=Tags.NumeroOrdine",
-  Lavorazione: "ns=2;s=Tags.Lavorazione",
+  Lavorazione: "ns=2;s=Tags.Commessa",
 } as const;
 
 const writeFields = [

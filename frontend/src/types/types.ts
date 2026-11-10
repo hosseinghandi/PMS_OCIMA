@@ -43,6 +43,10 @@ export interface JobSummary {
   ordine: string;
   qtaRichiesta: string | number;
   qtaProdotta: number;
+  queuePosition: number;
+  manual: boolean;
+  addedAt: number;
+  suspectCycles: number;
   stato: "in corso" | "finished" | "stopped";
   firstSeen: number;
   lastSeen: number;
@@ -65,6 +69,9 @@ export interface JobCycle {
   durationMs: number;
   live?: boolean;
   isProduction?: boolean;
+  suspect?: boolean;
+  stops?: number;
+  complete?: boolean;
 }
 
 export interface JobEvent {

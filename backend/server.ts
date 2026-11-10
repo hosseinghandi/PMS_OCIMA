@@ -27,7 +27,7 @@ type StartServerOptions = {
 
 function passwordMatches(value: unknown): boolean {
   if (typeof value !== "string") return false;
-  const expected = Buffer.from(process.env.DELTA_DELETE_PASSWORD ?? "ocima2026");
+  const expected = Buffer.from(process.env.DELTA_DELETE_PASSWORD ?? "Ocima2026");
   const given = Buffer.from(value);
   return given.length === expected.length && crypto.timingSafeEqual(given, expected);
 }
@@ -236,20 +236,32 @@ export async function startServer(options: StartServerOptions = {}) {
         }
         case "/api/data/edit-job": {
           if (typeof input.Lavorazione !== "string") throw new Error("Lavorazione non valida.");
-          const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+          const text = (value: unknown) =>
+            typeof value === "string" ? value : typeof value === "number" ? String(value) : undefined;
           store.editJob(input.Lavorazione, {
             Lavorazione: text(input.newLavorazione),
             ordine: text(input.ordine),
-            qta: text(input.qta),
+            qta: text(input.qtaRichiesta ?? input.qta),
           });
           result = { success: true };
           break;
         }
+        case "/api/data/set-queue-order": {
+          if (!Array.isArray(input.order) || input.order.some((name) => typeof name !== "string")) {
+            throw new Error("Ordine non valido.");
+          }
+          store.setQueueOrder(input.order as string[]);
+          result = { success: true };
+          break;
+        }
+        case "/api/data/reset-queue-order":
+          store.resetQueueOrder();
+          result = { success: true };
+          break;
         case "/api/data/toggle-cycle-production": {
           if (typeof input.Lavorazione !== "string") throw new Error("Lavorazione non valida.");
           if (typeof input.cycleStart !== "number") throw new Error("Cycle start time non valido.");
           if (typeof input.isProduction !== "boolean") throw new Error("isProduction deve essere booleano.");
-          console.log("Toggle cycle production request:", { Lavorazione: input.Lavorazione, cycleStart: input.cycleStart, isProduction: input.isProduction });
           store.toggleCycleProduction(input.Lavorazione, input.cycleStart, input.isProduction);
           result = { success: true };
           break;

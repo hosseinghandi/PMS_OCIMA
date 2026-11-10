@@ -107,7 +107,18 @@ export function MachineWorkspace({ config, tab, machine }: Props) {
           )}
 
           {tab === "jobs" ? (
-            <JobsPanel dataApi={config.dataApi} machineName={config.label} />
+            <JobsPanel
+              dataApi={config.dataApi}
+              machineName={config.label}
+              addJob={{
+                blockedReason: !isConnected
+                  ? "Collega la macchina per aggiungere una Lavorazione."
+                  : config.lockWhileRunning && Boolean(machine.machineData?.stato)
+                    ? "Macchina in RUN: la scrittura dei parametri è bloccata finché non si ferma."
+                    : null,
+                onAdd: machine.writeJobData,
+              }}
+            />
           ) : tab === "analysis" ? (
             <AnalysisPanel dataApi={config.dataApi} machineName={config.label} />
           ) : (

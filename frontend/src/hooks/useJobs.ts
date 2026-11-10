@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { JobsResult } from "../types/types";
+import type { JobsResult, JobSummary } from "../types/types";
 
 async function post<T>(dataApi: string, endpoint: string, body: object): Promise<T> {
   const response = await fetch(`/api/${dataApi}/${endpoint}`, {
@@ -13,6 +13,32 @@ async function post<T>(dataApi: string, endpoint: string, body: object): Promise
 }
 
 // Selected Lavorazione is "" for samples recorded without a job, so null means "none selected".
+export function useExcessCount(dataApi: string): number {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const body = await post<JobsResult>(dataApi, "jobs", {});
+        if (!cancelled) setCount(body.jobs.filter((job) => isExcess(job)).length);
+      } catch {
+        /* backend not reachable: keep the last value */
+      }
+    };
+    void load();
+    const interval = window.setInterval(() => void load(), 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [dataApi]);
+  return count;
+}
+
+export function isExcess(job: JobSummary): boolean {
+  const target = parseInt(String(job.qtaRichiesta), 10);
+  return target > 0 && job.qtaProdotta > target;
+}
 export function useJobs(dataApi: string, search: string, selected: string | null) {
   const [result, setResult] = useState<JobsResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -62,18 +88,24 @@ export function useJobs(dataApi: string, search: string, selected: string | null
 
   const toggleCycleProduction = useCallback(
     async (Lavorazione: string, cycleStart: number, isProduction: boolean) => {
-      try {
-        console.log("Toggling cycle production:", { Lavorazione, cycleStart, isProduction });
-        const result = await post(dataApi, "toggle-cycle-production", { Lavorazione, cycleStart, isProduction });
-        console.log("Toggle result:", result);
-        setReloadKey((key) => key + 1);
-      } catch (err) {
-        console.error("Toggle error:", err);
-        throw err;
-      }
+      await post(dataApi, "toggle-cycle-production", { Lavorazione, cycleStart, isProduction });
+      setReloadKey((key) => key + 1);
     },
     [dataApi],
   );
 
-  return { result, error, deleteJob, resetJob, editJob, toggleCycleProduction };
+  const setQueueOrder = useCallback(
+    async (order: string[]) => {
+      await post(dataApi, "set-queue-order", { order });
+      setReloadKey((key) => key + 1);
+    },
+    [dataApi],
+  );
+
+  const resetQueueOrder = useCallback(async () => {
+    await post(dataApi, "reset-queue-order", {});
+    setReloadKey((key) => key + 1);
+  }, [dataApi]);
+
+  return { result, error, deleteJob, resetJob, editJob, toggleCycleProduction, setQueueOrder, resetQueueOrder };
 }

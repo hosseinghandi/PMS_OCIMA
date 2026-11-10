@@ -1,4 +1,4 @@
-import { downloadPdf, type PdfSection } from "./pdf";
+import { downloadPdf, PDF_CROSS, PDF_TICK, type PdfSection } from "./pdf";
 import type { JobCycle, JobEvent, JobsResult, JobSummary, StateSegment, Timeline } from "../types/types";
 
 const NO_JOB = "Senza Lavorazione";
@@ -22,10 +22,13 @@ const EVENT_TEXT = {
 } as const;
 const STATE_TEXT = { run: "RUN", stop: "OFF", alarm: "ERRORE" } as const;
 
-// Every table has three columns with the same widths, so the tables line up.
-const COLUMN_WIDTHS = [0.3, 0.45, 0.25];
-const CYCLE_COLUMNS = ["Inizio", "Fine", "Durata"];
+// Both tables are printed two rows side by side: 4 columns for cycles (8 printed), 3 for activity (6 printed).
+const COLUMN_WIDTHS = [0.32, 0.4, 0.28];
+const CYCLE_COLUMNS = ["Inizio", "Fine", "Durata", "Produzione"];
+const CYCLE_WIDTHS = [0.34, 0.2, 0.28, 0.18];
 const ACTIVITY_COLUMNS = ["Data", "Evento", "Durata"];
+
+const cycleMark = (c: JobCycle) => (c.live ? "in corso" : c.isProduction !== false ? PDF_TICK : PDF_CROSS);
 
 export interface JobReportData {
   summary: JobSummary;
@@ -56,20 +59,33 @@ function jobSections(data: JobReportData, groupTitle?: string): PdfSection[] {
     ),
   ].sort((a, b) => b.t - a.t || b.order - a.order);
 
+  const produced = cycles.filter((c) => !c.live && c.isProduction !== false).length;
+
   return [
     {
       groupTitle,
-      heading: "Cicli (inizio ciclo - stop macchina)",
-      total: `${cycles.length} cicli`,
+      heading: "Cicli (inizio ciclo - fine ciclo)",
+      total: `${produced} produzione / ${cycles.length} cicli`,
       columns: CYCLE_COLUMNS,
+      columnWidths: CYCLE_WIDTHS,
+      numericColumns: [2],
+      paired: true,
       rows: cycles.length
-        ? cycles.map((c) => [dateTime(c.start), c.live ? "in corso" : clock(c.end), duration(c.durationMs)])
-        : [["Nessun ciclo registrato", "", ""]],
+        ? cycles.map((c) => [
+            dateTime(c.start),
+            c.live ? "in corso" : clock(c.end),
+            duration(c.durationMs),
+            cycleMark(c),
+          ])
+        : [["Nessun ciclo registrato", "", "", ""]],
     },
     {
       heading: "Attività e stato macchina",
       total: `${activity.length} voci`,
       columns: ACTIVITY_COLUMNS,
+      columnWidths: COLUMN_WIDTHS,
+      numericColumns: [2],
+      paired: true,
       rows: activity.length
         ? activity.map((r) => [dateTime(r.t), r.text, r.duration])
         : [["Nessuna attività registrata", "", ""]],
@@ -116,15 +132,30 @@ export async function downloadJobPdf(data: JobReportData, machineName: string): 
     title: `Lavorazione ${name}`,
     subtitle: `${summary.ordine ? `Ordine ${summary.ordine} · ` : ""}dal ${dateTime(summary.firstSeen)} al ${dateTime(summary.lastSeen)}`,
     summary: [
-      { label: "Macchina run time", value: duration(summary.workMs) },
-      { label: "Macchina inattiva", value: duration(inactiveMs(data.states)) },
-      { label: "Allarmi", value: String(summary.alarms) },
-      { label: "Cicli", value: String(summary.cycles) },
-      { label: "Ciclo medio", value: duration(summary.avgCycleMs) },
+      {
+        label: "Produzione",
+        value: `${summary.qtaProdotta}/${summary.qtaRichiesta || "-"}`,
+        note: "Pezzi prodotti sul richiesto (cicli esclusi non contati).",
+      },
+      { label: "Cicli totali", value: String(summary.cycles), note: "Tutti i cicli registrati, anche non produzione." },
+      {
+        label: "Non produzione",
+        value: String(summary.cycles - summary.qtaProdotta),
+        note: "Cicli esclusi dalla produzione (X).",
+      },
+      { label: "Ciclo medio", value: duration(summary.avgCycleMs), note: "Durata media da inizio a fine ciclo." },
+      { label: "Macchina run time", value: duration(summary.workMs), note: "Tempo con macchina in RUN." },
+      { label: "Macchina inattiva", value: duration(inactiveMs(data.states)), note: "Tempo con macchina ferma (OFF)." },
+      { label: "Allarmi", value: String(summary.alarms), note: `In allarme per ${duration(summary.alarmMs)}.` },
+      {
+        label: "Stato",
+        value: summary.stato === "finished" ? "Finita" : summary.stato === "in corso" ? "In corso" : "Ferma",
+        note: "Finita quando la produzione raggiunge la quantità richiesta.",
+      },
     ],
     columns: CYCLE_COLUMNS,
     numericColumns: [2],
-    columnWidths: COLUMN_WIDTHS,
+    columnWidths: CYCLE_WIDTHS,
     sections: jobSections(data),
   });
 }
@@ -138,15 +169,26 @@ export async function downloadPeriodPdf(period: { from: number; to: number }, jo
     title: "Analisi Lavorazioni",
     subtitle: `Dal ${dateTime(period.from)} al ${dateTime(period.to)}`,
     summary: [
-      { label: "Lavorazioni", value: String(jobs.length) },
-      { label: "Macchina run time", value: duration(total((j) => j.summary.workMs)) },
-      { label: "Macchina inattiva", value: duration(total((j) => inactiveMs(j.states))) },
-      { label: "Allarmi", value: String(total((j) => j.summary.alarms)) },
-      { label: "Cicli", value: String(total((j) => j.summary.cycles)) },
+      { label: "Lavorazioni", value: String(jobs.length), note: "Lavorate nel periodo scelto." },
+      { label: "Produzione", value: String(total((j) => j.summary.qtaProdotta)), note: "Pezzi prodotti, cicli esclusi non contati." },
+      { label: "Cicli totali", value: String(total((j) => j.summary.cycles)), note: "Tutti i cicli, anche non produzione." },
+      {
+        label: "Non produzione",
+        value: String(total((j) => j.summary.cycles - j.summary.qtaProdotta)),
+        note: "Cicli esclusi dalla produzione (X).",
+      },
+      { label: "Macchina run time", value: duration(total((j) => j.summary.workMs)), note: "Tempo con macchina in RUN." },
+      { label: "Macchina inattiva", value: duration(total((j) => inactiveMs(j.states))), note: "Tempo con macchina ferma (OFF)." },
+      { label: "Allarmi", value: String(total((j) => j.summary.alarms)), note: "Allarmi registrati nel periodo." },
+      {
+        label: "Lavorazioni finite",
+        value: String(jobs.filter((j) => j.summary.stato === "finished").length),
+        note: "Quantità richiesta raggiunta.",
+      },
     ],
     columns: CYCLE_COLUMNS,
     numericColumns: [2],
-    columnWidths: COLUMN_WIDTHS,
+    columnWidths: CYCLE_WIDTHS,
     sections: jobs.flatMap((job) => jobSections(job, `Lavorazione ${jobName(job.summary)}`)),
   });
 }

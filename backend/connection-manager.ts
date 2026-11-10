@@ -107,15 +107,26 @@ export class ConnectionManager {
     };
   }
 
-  write(data: unknown) {
+  async write(data: unknown) {
     // Changing the job while the machine is running would corrupt the running production.
     if (this.machine.isConnected && this.latest?.stato) {
-      return Promise.resolve({
+      return {
         success: false,
         message: "La macchina è in RUN: la scrittura dei parametri non è consentita.",
+      };
+    }
+    const result = await this.machine.writeData(data);
+    if (result.success) {
+      // The quantity has no PLC tag: it is kept with the Lavorazione details on the PC.
+      const input = data as Record<string, unknown>;
+      const text = (value: unknown) => (typeof value === "string" || typeof value === "number" ? String(value) : "");
+      this.store.setActiveJob({
+        Lavorazione: text(input.Lavorazione),
+        numeroOrdine: text(input.numeroOrdine),
+        quantitaRichiesta: text(input.quantita),
       });
     }
-    return this.machine.writeData(data);
+    return result;
   }
 
   async stop(): Promise<void> {

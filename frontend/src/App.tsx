@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { BarChart3, ChevronDown, ChevronRight, ClipboardList, Gauge } from "lucide-react";
 import { useMachine } from "./hooks/useMachine";
+import { useExcessCount } from "./hooks/useJobs";
 import { machines, type MachineId, type Tab } from "./machines";
 import { MachineWorkspace } from "./MachineWorkspace";
 
@@ -21,6 +22,10 @@ export function App() {
   const [active, setActive] = useState<MachineId>("delta");
   const [tab, setTab] = useState<Tab>("control");
   const [qgrindOpen, setQgrindOpen] = useState(false);
+  const excess: Record<MachineId, number> = {
+    delta: useExcessCount(delta.dataApi),
+    qgrind: useExcessCount(qgrind.dataApi),
+  };
 
   const config = machines.find((item) => item.id === active) ?? delta;
   const machine = connections[active];
@@ -52,6 +57,14 @@ export function App() {
         }`}
       >
         <Icon size={18} /> {label}
+        {tabId === "jobs" && excess[id] > 0 && (
+          <span
+            title="Lavorazioni con produzione oltre il target"
+            className="ml-auto min-w-5 h-5 px-1.5 rounded-full bg-yellow-400 text-slate-900 text-[11px] font-extrabold flex items-center justify-center animate-pulse"
+          >
+            {excess[id]}
+          </span>
+        )}
       </button>
     ));
 

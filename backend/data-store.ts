@@ -104,6 +104,7 @@ export class DataStore {
   // The machine always works on a Lavorazione: the last one it reported stays current.
   private activeJob = "";
   private lastReported: string | null = null;
+  private headCache: { at: number; name: string } = { at: 0, name: "" };
   // Machine report of a Lavorazione the user deleted; it is ignored until the machine reports another.
   private dismissed: string | null = null;
   private pending: Row[] = [];
@@ -208,6 +209,7 @@ export class DataStore {
   }
 
   private saveCycleProduction(): void {
+    this.headCache.at = 0;
     try {
       fs.writeFileSync(this.cycleProductionPath, JSON.stringify(this.cycleProduction), "utf8");
     } catch (error) {
@@ -233,7 +235,14 @@ export class DataStore {
     // After a restart the stored details win: they may have been edited by the user.
     if (first && Lavorazione === this.activeJob && this.jobMeta[Lavorazione]) return;
     this.activeJob = Lavorazione;
-    this.jobMeta[Lavorazione] = { ordine, qta, lastSeen: Date.now() };
+    const known = this.jobMeta[Lavorazione];
+    this.jobMeta[Lavorazione] = {
+      ...known,
+      ordine: ordine || known?.ordine || "",
+      qta: qta || known?.qta || "",
+      lastSeen: Date.now(),
+      addedAt: known?.addedAt ?? Date.now(),
+    };
     const keys = Object.keys(this.jobMeta);
     if (keys.length > 1000) {
       keys
@@ -246,6 +255,7 @@ export class DataStore {
   }
 
   private saveJobMeta(): void {
+    this.headCache.at = 0;
     try {
       fs.writeFileSync(this.jobsPath, JSON.stringify(this.jobMeta), "utf8");
     } catch (error) {
@@ -327,44 +337,60 @@ export class DataStore {
       if (!rows.some((row) => row.j === Lavorazione) && !old) throw new Error("Lavorazione non trovata.");
       this.rewriteRows(rows.map((row) => (row.j === Lavorazione ? { ...row, j: name } : row)));
       delete this.jobMeta[Lavorazione];
+      const moved = this.cycleProduction[Lavorazione];
+      if (moved) {
+        this.cycleProduction[name] = { ...moved, ...(this.cycleProduction[name] ?? {}) };
+        delete this.cycleProduction[Lavorazione];
+        this.saveCycleProduction();
+      }
       this.lastRow = null;
       // New samples of the loaded Lavorazione carry on under the new name.
       if (Lavorazione === this.activeJob) this.activeJob = name;
     }
+    const addedAt = Math.min(old?.addedAt ?? Infinity, target?.addedAt ?? Infinity);
     this.jobMeta[name] = {
       ordine,
       qta,
       lastSeen: Math.max(old?.lastSeen ?? 0, target?.lastSeen ?? 0, 1),
+      ...(Number.isFinite(addedAt) ? { addedAt } : {}),
+      ...(old?.manualOrder !== undefined || target?.manualOrder !== undefined
+        ? { manualOrder: old?.manualOrder ?? target?.manualOrder }
+        : {}),
     };
     this.saveJobMeta();
+  }
+
+  /** Saves the queue order chosen by the user; jobs not listed go back to the automatic order. */
+  setQueueOrder(names: string[]): void {
+    for (const key of Object.keys(this.jobMeta)) delete this.jobMeta[key].manualOrder;
+    names.forEach((name, index) => {
+      if (this.jobMeta[name]) this.jobMeta[name].manualOrder = index;
+    });
+    this.saveJobMeta();
+  }
+
+  /** Back to the automatic order: the oldest Lavorazione first. */
+  resetQueueOrder(): void {
+    this.setQueueOrder([]);
   }
 
   /**
    * Toggles whether a specific cycle of a Lavorazione is counted as production.
    */
   toggleCycleProduction(Lavorazione: string, cycleStart: number, isProduction: boolean): void {
-    console.log(`[DataStore] Toggling cycle production: ${Lavorazione} @ ${cycleStart} = ${isProduction}`);
     if (!this.cycleProduction[Lavorazione]) {
       this.cycleProduction[Lavorazione] = {};
     }
     const key = String(cycleStart);
-    if (isProduction) {
-      this.cycleProduction[Lavorazione][key] = true;
-    } else {
-      delete this.cycleProduction[Lavorazione][key];
-    }
+    this.cycleProduction[Lavorazione][key] = isProduction;
     this.saveCycleProduction();
-    console.log(`[DataStore] Cycle production state:`, this.cycleProduction[Lavorazione]);
   }
 
   /**
-   * Gets the production state of a cycle. Defaults to true if not explicitly set to false.
+   * Manual choice for a cycle, or undefined when the user never decided (the automatic rule applies).
    */
-  getCycleProduction(Lavorazione: string, cycleStart: number): boolean {
-    const key = String(cycleStart);
-    const result = this.cycleProduction[Lavorazione]?.[key] !== false;
-    console.log(`[DataStore.getCycleProduction] ${Lavorazione}@${key}: ${result} (state=${this.cycleProduction[Lavorazione]?.[key]})`);
-    return result;
+  getCycleProduction(Lavorazione: string, cycleStart: number): boolean | undefined {
+    return this.cycleProduction[Lavorazione]?.[String(cycleStart)];
   }
 
   /**
@@ -428,11 +454,25 @@ export class DataStore {
     fs.renameSync(tmp, this.settingsPath);
   }
 
+  /** The Lavorazione first in the work queue: samples are attributed to it, not to the newest one. */
+  private queueHead(now: number): string {
+    if (now - this.headCache.at < 2000) return this.headCache.name;
+    let name = "";
+    try {
+      const result = this.jobs();
+      name = result.jobs.find((job) => job.queuePosition === 1)?.Lavorazione ?? "";
+    } catch {
+      name = "";
+    }
+    this.headCache = { at: now, name };
+    return name;
+  }
+
   record(data: MachineSnapshot, now = Date.now()): void {
     this.lastTick = now;
     // Without a known Lavorazione a sample cannot be attributed to anything.
     if (!this.activeJob) return;
-    const row = toRow(data, now, this.activeJob);
+    const row = toRow(data, now, this.queueHead(now) || this.activeJob);
 
     if (!isActive(row)) {
       // Machine off: nothing is saved, except the single row that closes the work period
