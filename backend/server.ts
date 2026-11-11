@@ -145,11 +145,12 @@ export async function startServer(options: StartServerOptions = {}) {
     layout.deltaDirectory,
     backup,
     "delta",
+    "signal",
   );
   const deltaMachine = new ConnectionManager(new OPCUAMachineService(), deltaStore);
   deltaMachine.start();
   // Each machine has its own link and its own data folder; the UI uses the same API shape for both.
-  const qgrindStore = new DataStore(layout.qgrindDirectory, backup, "qgrind");
+  const qgrindStore = new DataStore(layout.qgrindDirectory, backup, "qgrind", "qgrind");
   const qgrindMachine = new QgrindManager(qgrindStore);
   qgrindMachine.start();
   const server = http.createServer(async (request, response) => {

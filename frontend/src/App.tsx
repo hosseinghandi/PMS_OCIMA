@@ -72,7 +72,8 @@ export function App() {
     <div className="flex min-h-screen bg-canvas text-ink">
       <aside className="w-60 shrink-0 bg-sidebar text-white flex flex-col sticky top-0 h-screen overflow-y-auto">
         <div className="px-8 pt-6 pb-5 border-b border-white/10">
-          <img src="/ocima-logo.png" alt="OCIMA" className="w-full h-auto max-h-14 object-contain" />
+          <img src="/ocima-logo.png" alt="OCIMA" 
+          className="w-full h-full object-contain" />
         </div>
 
         <nav className="px-4 pt-6 flex flex-col gap-1.5">

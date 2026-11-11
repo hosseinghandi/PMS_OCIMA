@@ -19,11 +19,11 @@ export type JobCycle = {
   durationMs: number;
   live?: boolean;
   isProduction?: boolean;
-  // Machine stopped and the next cycle started with no "fine ciclo": the user must check it.
+  // The cycle has no confirmed finish and needs review.
   suspect?: boolean;
   // Number of machine stops seen in the cycle.
   stops?: number;
-  // Complete inizio → run → stop → fine sequence.
+  // A complete cycle has a confirmed finish.
   complete?: boolean;
 };
 
@@ -31,6 +31,7 @@ export type JobEvent = {
   t: number;
   type: "run" | "stop" | "wait" | "wait-end" | "alarm" | "alarm-clear" | "cycle-start" | "cycle-end";
   code?: number;
+  cycleStart?: number;
 };
 
 export type JobSummary = {
@@ -67,7 +68,11 @@ export type JobsResult = {
   detail: { summary: JobSummary; cycles: JobCycle[]; events: JobEvent[] } | null;
 };
 
-type OpenCycle = { start: number; end: number | null; stops: number; fine: boolean; inizio: boolean };
+type OpenCycle = { start: number; end: number | null; stops: number; fine: boolean; inizio: boolean; runMs: number; sawRun: boolean; startSignalAt?: number };
+
+function cycleOverdue(cycle: OpenCycle, time: number): boolean {
+  return cycle.startSignalAt !== undefined && time - cycle.startSignalAt > MAX_CYCLE_MS;
+}
 
 type Group = {
   summary: JobSummary;
@@ -92,7 +97,12 @@ export function analyzeJobs(
   query: { search?: string; Lavorazione?: string },
   liveJob: string | null = null,
   getCycleProduction?: (Lavorazione: string, cycleStart: number) => boolean | undefined,
+  cycleMode: "signal" | "qgrind" | "legacy" = "legacy",
 ): JobsResult {
+  if (cycleMode === "qgrind") {
+    // Older Qgrind recordings incorrectly marked a long WAIT as a cycle finish.
+    rows = rows.map((row) => row.w && row.f ? { ...row, f: 0 } : row);
+  }
   const groups = new Map<string, Group>();
 
   const group = (row: Row): Group => {
@@ -169,6 +179,23 @@ export function analyzeJobs(
     }
   };
 
+  const finalizeSignalCycle = (g: Group, t: number, complete: boolean) => {
+    const c = g.open;
+    if (!c) return;
+    g.open = null;
+    const isProduction = getCycleProduction?.(g.summary.Lavorazione, c.start) ?? (complete && c.sawRun);
+    g.summary.cycles++;
+    if (isProduction) g.summary.qtaProdotta++;
+    const suspect = !complete || cycleOverdue(c, t);
+    if (suspect) g.summary.suspectCycles++;
+    g.cycleMsTotal += c.runMs;
+    g.cycleCount++;
+    g.summary.minCycleMs = g.summary.minCycleMs === null ? c.runMs : Math.min(g.summary.minCycleMs, c.runMs);
+    g.summary.maxCycleMs = g.summary.maxCycleMs === null ? c.runMs : Math.max(g.summary.maxCycleMs, c.runMs);
+    g.cycleList.push({ start: c.start, end: t, durationMs: c.runMs, isProduction, suspect, stops: c.stops, complete });
+    if (g.cycleList.length > MAX_CYCLES_LISTED) g.cycleList.shift();
+  };
+
   for (let i = 0; i < rows.length; i++) {
     const cur = rows[i];
     const g = group(cur);
@@ -186,7 +213,42 @@ export function analyzeJobs(
         const owner = group(prev).summary;
         if (prev.s) owner.workMs += dt;
         if (prev.a !== 0) owner.alarmMs += dt;
+        const cycle = group(prev).open;
+        if (cycleMode !== "legacy" && cycle && prev.s) cycle.runMs += dt;
       }
+    }
+
+    if (cycleMode !== "legacy") {
+      if (entering && prev) finalizeSignalCycle(group(prev), cur.t, false);
+      const startSignal = Boolean(cur.i && (entering || !prev.i));
+      const finishSignal = Boolean(cur.f && (entering || !prev.f));
+      const started = Boolean(cur.s && (entering || !prev.s));
+      const stopped = Boolean(!entering && prev.s && !cur.s);
+      if (!g.open && (startSignal || started)) {
+        g.open = { start: cur.t, end: null, stops: 0, fine: false, inizio: startSignal, runMs: 0, sawRun: Boolean(cur.s) };
+      }
+      if (g.open && startSignal && g.open.startSignalAt === undefined) g.open.startSignalAt = cur.t;
+      if (g.open && cur.s) g.open.sawRun = true;
+      if (g.open && stopped) g.open.stops++;
+      const cycleStart = g.open?.start;
+      const event = (type: JobEvent["type"], code?: number) =>
+        pushEvent(g, { t: cur.t, type, ...(code !== undefined ? { code } : {}), ...(cycleStart !== undefined ? { cycleStart } : {}) });
+      if (started) event("run");
+      if (stopped) event("stop");
+      if (entering ? cur.w : cur.w && !prev.w) event("wait");
+      if (!entering && !cur.w && prev.w) event("wait-end");
+      if (cur.a !== 0 && (entering || cur.a !== prev.a)) {
+        g.summary.alarms++;
+        event("alarm", cur.a);
+      } else if (!entering && cur.a === 0 && prev.a !== 0) {
+        event("alarm-clear", prev.a);
+      }
+      if (startSignal || (started && cycleStart === cur.t && !startSignal)) event("cycle-start");
+      if (finishSignal) {
+        event("cycle-end");
+        finalizeSignalCycle(g, cur.t, true);
+      }
+      continue;
     }
 
     // First sample of this job: report the state the machine was already in, since no
@@ -201,7 +263,7 @@ export function analyzeJobs(
         pushEvent(g, { t: cur.t, type: "alarm", code: cur.a });
       }
       if (cur.i || cur.s) {
-        g.open = { start: cur.t, end: null, stops: 0, fine: Boolean(cur.f), inizio: Boolean(cur.i) };
+        g.open = { start: cur.t, end: null, stops: 0, fine: Boolean(cur.f), inizio: Boolean(cur.i), runMs: 0, sawRun: Boolean(cur.s) };
         pushEvent(g, { t: cur.t, type: "cycle-start" });
       }
       continue;
@@ -229,12 +291,12 @@ export function analyzeJobs(
         g.open.inizio = true;
       } else {
         finalize(g, cur.t);
-        g.open = { start: cur.t, end: null, stops: 0, fine: false, inizio: true };
+        g.open = { start: cur.t, end: null, stops: 0, fine: false, inizio: true, runMs: 0, sawRun: Boolean(cur.s) };
         pushEvent(g, { t: cur.t, type: "cycle-start" });
       }
     } else if (started) {
       if (!g.open) {
-        g.open = { start: cur.t, end: null, stops: 0, fine: false, inizio: false };
+        g.open = { start: cur.t, end: null, stops: 0, fine: false, inizio: false, runMs: 0, sawRun: true };
         pushEvent(g, { t: cur.t, type: "cycle-start" });
       } else if (!g.open.fine) {
         // Machine restarted inside the same cycle: it carries on.
@@ -253,7 +315,13 @@ export function analyzeJobs(
   // Cycles already stopped but still waiting for "fine ciclo" are listed with what is known now.
   const last = rows[rows.length - 1];
   for (const g of groups.values()) {
-    if (g.open && g.open.end !== null) finalize(g, last?.t ?? 0);
+    if (cycleMode !== "legacy") {
+      if (g.open && (liveJob === null || g.summary.Lavorazione !== liveJob)) {
+        finalizeSignalCycle(g, g.summary.lastSeen, false);
+      } else if (g.open && cycleOverdue(g.open, g.summary.lastSeen)) {
+        g.summary.suspectCycles++;
+      }
+    } else if (g.open && g.open.end !== null) finalize(g, last?.t ?? 0);
   }
   // A Lavorazione with saved details but no samples (e.g. just reset) still exists, with zeroed values.
   for (const [key, info] of Object.entries(meta)) {
@@ -312,14 +380,15 @@ export function analyzeJobs(
     if (g) {
       const cycles = [...g.cycleList].reverse();
       // The cycle in progress is shown right away, with its duration growing live.
-      if (g.summary.live && g.summary.running && g.open !== null && endT - g.open.start <= MAX_CYCLE_MS) {
+      if (g.summary.live && g.open !== null && (cycleMode !== "legacy" || (g.summary.running && endT - g.open.start <= MAX_CYCLE_MS))) {
         const isProduction = getCycleProduction?.(query.Lavorazione, g.open.start) ?? false;
         cycles.unshift({
           start: g.open.start,
           end: endT,
-          durationMs: Math.max(0, endT - g.open.start),
+          durationMs: cycleMode !== "legacy" ? g.open.runMs : Math.max(0, endT - g.open.start),
           live: true,
           isProduction,
+          suspect: cycleMode !== "legacy" && cycleOverdue(g.open, endT),
           stops: g.open.stops,
         });
       }

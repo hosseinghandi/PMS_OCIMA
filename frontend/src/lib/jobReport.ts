@@ -37,6 +37,7 @@ export interface JobReportData {
   cycles: JobCycle[];
   events: JobEvent[];
   states: StateSegment[];
+  cycleTimeIsRun?: boolean;
 }
 
 const jobName = (summary: JobSummary) => summary.Lavorazione || NO_JOB;
@@ -68,7 +69,7 @@ function jobSections(data: JobReportData, groupTitle?: string): PdfSection[] {
       groupTitle,
       heading: "Cicli (inizio ciclo - fine ciclo)",
       total: `${produced} produzione / ${cycles.length} cicli`,
-      columns: CYCLE_COLUMNS,
+      columns: data.cycleTimeIsRun ? ["Inizio", "Fine", "Tempo RUN", "Produzione"] : CYCLE_COLUMNS,
       columnWidths: CYCLE_WIDTHS,
       numericColumns: [2],
       paired: true,
@@ -119,7 +120,7 @@ export async function downloadPeriodReport(dataApi: string, period: { from: numb
     const states = timeline.states.filter((s) => s.job === job.Lavorazione);
     if (!states.length) continue;
     const detail = (await post<JobsResult>(dataApi, "jobs", { ...period, Lavorazione: job.Lavorazione })).detail;
-    if (detail) jobs.push({ summary: detail.summary, cycles: detail.cycles, events: detail.events, states });
+    if (detail) jobs.push({ summary: detail.summary, cycles: detail.cycles, events: detail.events, states, cycleTimeIsRun: true });
   }
   if (jobs.length) await downloadPeriodPdf(period, jobs, machineName);
   return jobs.length;
@@ -145,7 +146,7 @@ export async function downloadJobPdf(data: JobReportData, machineName: string): 
         value: String(summary.cycles - summary.qtaProdotta),
         note: "Cicli esclusi dalla produzione (X).",
       },
-      { label: "Ciclo medio", value: duration(summary.avgCycleMs), note: "Durata media da inizio a fine ciclo." },
+      { label: data.cycleTimeIsRun ? "Tempo RUN medio" : "Ciclo medio", value: duration(summary.avgCycleMs), note: data.cycleTimeIsRun ? "Tempo medio in RUN per ciclo." : "Durata media da inizio a fine ciclo." },
       { label: "Macchina run time", value: duration(summary.workMs), note: "Tempo con macchina in RUN." },
       { label: "Macchina inattiva", value: duration(inactiveMs(data.states)), note: "Tempo con macchina ferma (OFF)." },
       { label: "Allarmi", value: String(summary.alarms), note: `In allarme per ${duration(summary.alarmMs)}.` },

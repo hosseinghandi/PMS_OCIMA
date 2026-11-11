@@ -140,7 +140,7 @@ export class QgrindManager {
       ...snapshot,
       stato: run,
       inizioCiclo: false,
-      fineCiclo: !run && this.previousRun,
+      fineCiclo: false,
     }, since);
     this.previousRun = run;
   }
@@ -187,9 +187,9 @@ export class QgrindManager {
         statoDeriva: false,
         allarme: alarm,
         waiting,
-        // A run period counts as one cycle: a pulse marks its start and its end.
+        // Qgrind has no cycle signal; only Execution STOPPED marks its end.
         inizioCiclo: run && !this.previousRun,
-        fineCiclo: !run && this.previousRun,
+        fineCiclo: execution === "STOPPED",
         extra: [
           { label: "Esecuzione", value: execution },
           { label: "Modo controllo", value: find("ControllerMode") },

@@ -190,6 +190,7 @@ export class DataStore {
     private readonly baseDirectory: string,
     private readonly backup: BackupManager | null = null,
     private readonly backupSubdirectory = "",
+    private readonly cycleMode: "signal" | "qgrind" | "legacy" = "legacy",
   ) {
     fs.mkdirSync(baseDirectory, { recursive: true });
     this.directory = baseDirectory;
@@ -345,7 +346,7 @@ export class DataStore {
     const hi = query.to ?? Infinity;
     const inRange = lo === -Infinity && hi === Infinity ? rows : rows.filter((row) => row.t >= lo && row.t <= hi);
     const liveJob = live && inRange.length && inRange[inRange.length - 1] === rows[rows.length - 1] ? (rows[rows.length - 1].j ?? "") : null;
-    return analyzeJobs(inRange, this.jobMeta, query, liveJob, (lavorazione, cycleStart) => this.getCycleProduction(lavorazione, cycleStart));
+    return analyzeJobs(inRange, this.jobMeta, query, liveJob, (lavorazione, cycleStart) => this.getCycleProduction(lavorazione, cycleStart), this.cycleMode);
   }
 
   private rewriteRows(kept: Row[]): void {

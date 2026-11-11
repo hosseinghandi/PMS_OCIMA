@@ -48,6 +48,37 @@ const eventTone: Record<JobEvent["type"], string> = {
   "cycle-end": "bg-blue-500",
 };
 
+function ActivityList({ events }: { events: JobEvent[] }) {
+  const groups: { cycleStart?: number; events: JobEvent[] }[] = [];
+  for (const event of events) {
+    const last = groups[groups.length - 1];
+    if (event.cycleStart !== undefined && last?.cycleStart === event.cycleStart) {
+      last.events.push(event);
+    } else {
+      groups.push({ cycleStart: event.cycleStart, events: [event] });
+    }
+  }
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto text-sm pr-3 custom-scrollbar">
+      {groups.map((group, index) => (
+        <ul
+          key={`${group.cycleStart ?? "event"}-${index}`}
+          className={group.cycleStart !== undefined ? "bg-green-500/10 border-1 border-gray-600 rounded-lg px-2 mb-2 divide-y divide-line" : "divide-y divide-line"}
+          aria-label={group.cycleStart !== undefined ? `Ciclo iniziato alle ${fmtClock(group.cycleStart)}` : undefined}
+        >
+          {group.events.map((event, eventIndex) => (
+            <li key={`${event.t}-${event.type}-${eventIndex}`} className="flex items-center gap-2 py-2 px-1">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${eventTone[event.type]}`} />
+              <span className="font-mono text-xs text-muted shrink-0">{fmtClock(event.t)}</span>
+              <span className="font-medium">{eventText[event.type]}{event.code ? ` #${event.code}` : ""}</span>
+            </li>
+          ))}
+        </ul>
+      ))}
+    </div>
+  );
+}
+
 function LiveBadge({ job }: { job: JobSummary }) {
   if (!job.live) return null;
   
@@ -352,7 +383,7 @@ export function JobsPanel({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void downloadJobPdf({ summary, cycles: detail.cycles, events: detail.events, states: jobStates }, machineName)}
+                  onClick={() => void downloadJobPdf({ summary, cycles: detail.cycles, events: detail.events, states: jobStates, cycleTimeIsRun: true }, machineName)}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-brand-700 hover:bg-brand-50 cursor-pointer shadow-xs"
                 >
                   <FileDown size={15} /> PDF
@@ -384,7 +415,7 @@ export function JobsPanel({
                 tone={summary.currentAlarm ? "alarm" : undefined}
               />
               <Stat title="Cicli totali" value={fmtNumber(summary.cycles)} sub="inclusi non produzione" />
-              <Stat title="Ciclo medio" value={formatDuration(summary.avgCycleMs)} />
+              <Stat title="Tempo RUN medio" value={formatDuration(summary.avgCycleMs)} />
             </div>
             <div className="flex flex-col gap-3 h-[calc(100vh-27rem)] min-h-[260px] pb-2">
             <div className="grid grid-cols-1 lg:grid-cols-5 gap-3 flex-[3] min-h-0">
@@ -399,7 +430,7 @@ export function JobsPanel({
                     font-extrabold flex items-center justify-center">
                     </span>
                     <span>
-                      Il giallo indica uno stop sospetto. Verifica se era produzione o no.
+                      Il giallo indica un ciclo sospetto: fine non confermata o arrivata oltre 6 ore dopo l'inizio. Verifica se era produzione o no.
                     </span>
                   </p>
                 )}
@@ -410,7 +441,7 @@ export function JobsPanel({
                       <tr className="text-left text-[11px] text-muted">
                         <th className="py-2 px-1 font-semibold">Inizio</th>
                         <th className="py-2 px-1 font-semibold">Fine</th>
-                        <th className="py-2 px-1 text-right font-semibold">Durata</th>
+                        <th className="py-2 px-1 text-right font-semibold">Tempo RUN</th>
                         <th className="py-2 px-1 text-center font-semibold">Produzione</th>
                       </tr>
                     </thead>
@@ -433,9 +464,9 @@ export function JobsPanel({
                             )}
                           </td>
                           <td className="py-2 px-1 text-right font-bold">
-                            {cycle.suspect && !isProd && (
+                            {cycle.suspect && (
                               <span
-                                title="Stop sospetto: nessun segnale di fine ciclo. Verifica se è produzione."
+                                title="Ciclo sospetto: fine non confermata o oltre 6 ore dopo l'inizio. Verifica se è produzione."
                                 className="mr-2 inline-flex min-w-2.5 h-2.5 px-1 align-middle rounded-full bg-yellow-400 text-slate-900 text-[10px] font-extrabold items-center justify-center"
                               >
                               </span>
@@ -481,18 +512,7 @@ export function JobsPanel({
                   Attività macchina (live)
                 </h3>
                 {detail.events.length ? (
-                  <ul className="min-h-0 flex-1 overflow-y-auto text-sm divide-y divide-line pr-3 custom-scrollbar">
-                    {detail.events.map((event) => (
-                      <li key={`${event.t}-${event.type}`} className="flex items-center gap-2 py-2 px-1">
-                        <span className={`w-2 h-2 rounded-full shrink-0 ${eventTone[event.type]}`} />
-                        <span className="font-mono text-xs text-muted shrink-0">{fmtClock(event.t)}</span>
-                        <span className="font-medium">
-                          {eventText[event.type]}
-                          {event.code ? ` #${event.code}` : ""}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                  <ActivityList events={detail.events} />
                 ) : (
                   <p className="text-sm text-muted">Nessuna attività registrata.</p>
                 )}

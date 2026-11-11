@@ -79,6 +79,7 @@ export interface JobEvent {
   t: number;
   type: "run" | "stop" | "wait" | "wait-end" | "alarm" | "alarm-clear" | "cycle-start" | "cycle-end";
   code?: number;
+  cycleStart?: number;
 }
 
 export interface JobsResult {
