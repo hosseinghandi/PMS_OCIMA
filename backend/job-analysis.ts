@@ -29,7 +29,7 @@ export type JobCycle = {
 
 export type JobEvent = {
   t: number;
-  type: "run" | "stop" | "alarm" | "alarm-clear" | "cycle-start" | "cycle-end";
+  type: "run" | "stop" | "wait" | "wait-end" | "alarm" | "alarm-clear" | "cycle-start" | "cycle-end";
   code?: number;
 };
 
@@ -195,6 +195,7 @@ export function analyzeJobs(
       if (prev) finalize(group(prev), cur.t);
       if (prev?.s && !cur.s) pushEvent(group(prev), { t: cur.t, type: "stop" });
       if (cur.s) pushEvent(g, { t: cur.t, type: "run" });
+      if (cur.w) pushEvent(g, { t: cur.t, type: "wait" });
       if (cur.a !== 0) {
         g.summary.alarms++;
         pushEvent(g, { t: cur.t, type: "alarm", code: cur.a });
@@ -209,6 +210,8 @@ export function analyzeJobs(
     if (cur.a !== 0 && cur.a !== prev.a) g.summary.alarms++;
 
     if (prev.s !== cur.s) pushEvent(g, { t: cur.t, type: cur.s ? "run" : "stop" });
+    if (cur.w && !prev.w) pushEvent(g, { t: cur.t, type: "wait" });
+    if (!cur.w && prev.w) pushEvent(g, { t: cur.t, type: "wait-end" });
     if (cur.a !== prev.a) {
       if (cur.a !== 0) pushEvent(g, { t: cur.t, type: "alarm", code: cur.a });
       else pushEvent(g, { t: cur.t, type: "alarm-clear", code: prev.a });

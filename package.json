@@ -1,5 +1,6 @@
 {
-  "name": "machine-control",
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "PMS_OCIMA",
   "private": true,
   "version": "0.0.0",
   "description": "Desktop machine app.",
@@ -46,8 +47,8 @@
     "vite": "^8.3.0"
   },
   "build": {
-    "appId": "com.machine.control",
-    "productName": "Machine Control",
+    "appId": "com.PMS_OCIMA",
+    "productName": "PMS OCIMA",
     "electronDist": "node_modules/electron/dist",
     "icon": "public/app-icon.ico",
     "directories": {
@@ -68,10 +69,11 @@
     "nsis": {
       "oneClick": false,
       "perMachine": false,
+      "include": "electron/installer.nsh",
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Machine Control"
+      "shortcutName": "PMS OCIMA"
     }
   }
 }

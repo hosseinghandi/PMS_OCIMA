@@ -36,7 +36,7 @@ export function MachineStatusPanel({
             label="Stato"
             value=""
             active={Boolean(machineData?.stato)}
-            activeText="RUN"
+            activeText={machineData?.waiting ? "WAIT" : "RUN"}
             inactiveText="STOP"
           />
           <StatusRow

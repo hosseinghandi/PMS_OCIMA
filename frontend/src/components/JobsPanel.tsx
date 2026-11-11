@@ -30,6 +30,8 @@ const label = (job: JobSummary) => job.Lavorazione || NO_JOB;
 const eventText: Record<JobEvent["type"], string> = {
   run: "Macchina in RUN",
   stop: "Macchina in STOP",
+  wait: "Macchina in WAIT",
+  "wait-end": "Fine WAIT",
   alarm: "Allarme",
   "alarm-clear": "Allarme rientrato",
   "cycle-start": "Inizio ciclo",
@@ -38,6 +40,8 @@ const eventText: Record<JobEvent["type"], string> = {
 const eventTone: Record<JobEvent["type"], string> = {
   run: "bg-brand-500",
   stop: "bg-slate-400",
+  wait: "bg-amber-500",
+  "wait-end": "bg-amber-400",
   alarm: "bg-red-600",
   "alarm-clear": "bg-amber-400",
   "cycle-start": "bg-blue-500",

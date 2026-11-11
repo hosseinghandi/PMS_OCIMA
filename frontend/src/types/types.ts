@@ -6,6 +6,7 @@ export interface MESDataFromMachine {
   allarme: number;
   inizioCiclo: boolean;
   fineCiclo: boolean;
+  waiting?: boolean;
   // Machine-specific rows shown under the common ones (e.g. Q-Grind execution, errors).
   extra?: { label: string; value: string }[];
 }
@@ -76,7 +77,7 @@ export interface JobCycle {
 
 export interface JobEvent {
   t: number;
-  type: "run" | "stop" | "alarm" | "alarm-clear" | "cycle-start" | "cycle-end";
+  type: "run" | "stop" | "wait" | "wait-end" | "alarm" | "alarm-clear" | "cycle-start" | "cycle-end";
   code?: number;
 }
 

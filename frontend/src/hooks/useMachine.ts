@@ -32,6 +32,7 @@ export function useMachine(machineApi: string, defaultIp: string, defaultPort: n
   const [reconnecting, setReconnecting] = useState<boolean>(false);
   const [backendOffline, setBackendOffline] = useState<boolean>(false);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [unassignedRunning, setUnassignedRunning] = useState(false);
 
   // Mirror the backend's real link state (it auto-connects and auto-retries on its own),
   // and restore the saved IP/port only once, on the first response.
@@ -47,6 +48,7 @@ export function useMachine(machineApi: string, defaultIp: string, defaultPort: n
           ip: string | null;
           port: number | null;
           lastError: string | null;
+          unassignedRunning: boolean;
         }>(machineApi, "status");
         if (cancelled) return;
         if (first) {
@@ -57,12 +59,14 @@ export function useMachine(machineApi: string, defaultIp: string, defaultPort: n
         setBackendOffline(false);
         setIsConnected(status.connected);
         setReconnecting(status.reconnecting);
+        setUnassignedRunning(status.connected && status.unassignedRunning);
         setStatusError(status.connected ? null : status.lastError);
       } catch {
         if (cancelled) return;
         setBackendOffline(true);
         setIsConnected(false);
         setReconnecting(false);
+        setUnassignedRunning(false);
       } finally {
         if (!cancelled) timeout = setTimeout(refresh, 2000);
       }
@@ -185,6 +189,7 @@ export function useMachine(machineApi: string, defaultIp: string, defaultPort: n
     reconnecting,
     backendOffline,
     statusError,
+    unassignedRunning,
     connect,
     disconnect,
     writeJobData,

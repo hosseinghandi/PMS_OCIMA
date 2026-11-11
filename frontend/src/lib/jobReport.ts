@@ -19,6 +19,8 @@ function duration(ms: number | null): string {
 const EVENT_TEXT = {
   "cycle-start": "Inizio ciclo",
   "cycle-end": "Fine ciclo",
+  wait: "Macchina in WAIT",
+  "wait-end": "Fine WAIT",
 } as const;
 const STATE_TEXT = { run: "RUN", stop: "OFF", alarm: "ERRORE" } as const;
 
@@ -53,7 +55,7 @@ function jobSections(data: JobReportData, groupTitle?: string): PdfSection[] {
       duration: duration(s.to - s.from),
     })),
     ...events.flatMap((e) =>
-      e.type === "cycle-start" || e.type === "cycle-end"
+      e.type === "cycle-start" || e.type === "cycle-end" || e.type === "wait" || e.type === "wait-end"
         ? [{ t: e.t, order: 1, text: EVENT_TEXT[e.type], duration: "" }]
         : [],
     ),

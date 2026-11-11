@@ -124,7 +124,7 @@ export class ConnectionManager {
         Lavorazione: text(input.Lavorazione),
         numeroOrdine: text(input.numeroOrdine),
         quantitaRichiesta: text(input.quantita),
-      });
+      }, true);
     }
     return result;
   }

@@ -1,6 +1,7 @@
 const { app, BrowserWindow, Menu, dialog } = require("electron");
 const path = require("path");
 const { pathToFileURL } = require("url");
+const { prepareUninstall } = require("./uninstall.cjs");
 
 let backend;
 let mainWindow;
@@ -10,8 +11,8 @@ function showStartupError(error) {
   const message = error instanceof Error ? error.message : String(error);
   console.error("Could not start the app:", error);
   dialog.showErrorBox(
-    "Delta Mini 15D Interface",
-    `Could not start the local app server on port 3010.\n\n${message}`,
+    "PMS OCIMA",
+    `Impossibile avviare il servizio locale sulla porta 3010.\n\n${message}`,
   );
   app.quit();
 }
@@ -55,7 +56,7 @@ function createWindow() {
   });
 }
 
-async function chooseDataFolder() {
+async function chooseBackupFolder() {
   const apiUrl = "http://127.0.0.1:3010/api/data";
   const post = async (endpoint, body = {}) => {
     const response = await fetch(`${apiUrl}/${endpoint}`, {
@@ -70,20 +71,23 @@ async function chooseDataFolder() {
   try {
     const current = await post("location");
     const picked = await dialog.showOpenDialog(mainWindow, {
-      title: "Salva dati in…",
-      defaultPath: current.directory,
+      title: "Seleziona cartella backup…",
+      defaultPath:
+        current.backup?.directory || path.join(app.getPath("userData"), "backup"),
       properties: ["openDirectory", "createDirectory"],
     });
     if (picked.canceled || !picked.filePaths[0]) return;
-    const result = await post("set-location", { directory: picked.filePaths[0] });
+    const result = await post("set-backup-location", { directory: picked.filePaths[0] });
     await dialog.showMessageBox(mainWindow, {
       type: "info",
-      message: "Cartella dati aggiornata",
-      detail: `${result.directory}\n\nI dati esistenti sono stati spostati.`,
+      title: "PMS OCIMA",
+      message: "Cartella backup aggiornata",
+      detail: `${result.directory}\n\nIl backup viene aggiornato automaticamente ogni 10 minuti.`,
+      buttons: ["OK"],
     });
   } catch (error) {
     dialog.showErrorBox(
-      "Cartella dati",
+      "Cartella backup",
       error instanceof Error ? error.message : String(error),
     );
   }
@@ -91,6 +95,24 @@ async function chooseDataFolder() {
 
 app.whenReady()
   .then(async () => {
+    if (process.argv.includes("--prepare-uninstall")) {
+      try {
+        const completed = await prepareUninstall({
+          userData: app.getPath("userData"),
+          installDirectory: path.dirname(process.execPath),
+          dialog,
+        });
+        app.exit(completed ? 0 : 1);
+      } catch (error) {
+        console.error("Could not prepare uninstall:", error);
+        dialog.showErrorBox(
+          "Disinstallazione annullata",
+          `Impossibile completare la preparazione. La disinstallazione è stata annullata; alcuni dati potrebbero già essere stati eliminati se la copia era stata completata.\n\n${error instanceof Error ? error.message : String(error)}`,
+        );
+        app.exit(1);
+      }
+      return;
+    }
     if (!useDevServer) {
       // Electron starts the compiled backend (built by `npm run build`) so the
       // window and other network clients share the same backend.
@@ -116,15 +138,14 @@ app.whenReady()
           label: "File",
           submenu: [
             {
-              label: "Salva dati in…",
-              accelerator: "CmdOrCtrl+Shift+S",
-              click: () => void chooseDataFolder(),
+              label: "Configura cartella backup…",
+              click: () => void chooseBackupFolder(),
             },
             { type: "separator" },
             { role: "quit", label: "Esci" },
           ],
         },
-        { label: "Visualizza", submenu: [{ role: "reload" }, { role: "togglefullscreen" }, { role: "toggleDevTools" }] },
+        { label: "Tool", submenu: [{ role: "reload" }, { role: "togglefullscreen" }, { role: "toggleDevTools" }] },
       ]),
     );
     createWindow();

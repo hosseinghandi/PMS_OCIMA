@@ -12,7 +12,10 @@ export const MAX_STORAGE_BYTES = 20 * 1024 * 1024;
 const SAMPLES_LIMIT_BYTES = MAX_STORAGE_BYTES - 512 * 1024;
 const TRIM_TARGET_BYTES = Math.floor(SAMPLES_LIMIT_BYTES * 0.8);
 const FLUSH_INTERVAL_MS = 5000;
+const BACKUP_INTERVAL_MS = 10 * 60 * 1000;
 const HEARTBEAT_MS = 30_000;
+export const DATA_FILES = ["samples.jsonl", "settings.json", "jobs.json", "cycle-production.json"] as const;
+const GENERAL_FILES = ["backup-location.json"] as const;
 
 export type MachineSnapshot = {
   pezziProdottiTot: string | number;
@@ -22,6 +25,7 @@ export type MachineSnapshot = {
   allarme: number;
   inizioCiclo: boolean;
   fineCiclo: boolean;
+  waiting?: boolean;
 };
 
 // Compact row: t=time(ms) p=total l=plateau s=run d=drift a=alarm i=cycle start f=cycle end j=Lavorazione
@@ -35,6 +39,7 @@ export type Row = {
   i: 0 | 1;
   f: 0 | 1;
   j?: string;
+  w?: 1;
 };
 
 export type ConnectionSettings = {
@@ -51,6 +56,68 @@ export type Timeline = {
   states: StateSegment[];
   jobs: { job: string; runMs: number; alarmMs: number; stopMs: number }[];
 };
+
+export class BackupManager {
+  private directory: string | null;
+  private readonly pointerPath: string;
+
+  constructor(
+    private readonly baseDirectory: string,
+    private readonly generalDirectory = baseDirectory,
+  ) {
+    fs.mkdirSync(baseDirectory, { recursive: true });
+    fs.mkdirSync(generalDirectory, { recursive: true });
+    this.pointerPath = path.join(generalDirectory, "backup-location.json");
+    this.directory = this.readPointer();
+  }
+
+  location(): { directory: string | null; isConfigured: boolean } {
+    return { directory: this.directory, isConfigured: Boolean(this.directory) };
+  }
+
+  setLocation(target: string): void {
+    if (!target.trim() || !path.isAbsolute(target.trim())) {
+      throw new Error("Enter the full path of the backup folder (e.g. D:\\DeltaBackup).");
+    }
+    const next = path.resolve(target.trim());
+    fs.mkdirSync(next, { recursive: true });
+    const probe = path.join(next, `.write-test-${process.pid}`);
+    fs.writeFileSync(probe, "ok");
+    fs.rmSync(probe, { force: true });
+    this.directory = next;
+    fs.writeFileSync(this.pointerPath, JSON.stringify({ directory: next }), "utf8");
+  }
+
+  private readPointer(): string | null {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.pointerPath, "utf8"));
+      return typeof parsed.directory === "string" && path.isAbsolute(parsed.directory)
+        ? parsed.directory
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  sync(sourceDirectory: string, subdirectory = ""): void {
+    if (!this.directory) return;
+    const targetDirectory = path.join(this.directory, subdirectory);
+    fs.mkdirSync(targetDirectory, { recursive: true });
+    for (const name of DATA_FILES) {
+      const source = path.join(sourceDirectory, name);
+      const target = path.join(targetDirectory, name);
+      if (fs.existsSync(source)) fs.copyFileSync(source, target);
+      else fs.rmSync(target, { force: true });
+    }
+    const targetGeneral = path.join(this.directory, "general");
+    fs.mkdirSync(targetGeneral, { recursive: true });
+    for (const name of GENERAL_FILES) {
+      const source = path.join(this.generalDirectory, name);
+      const target = path.join(targetGeneral, name);
+      if (fs.existsSync(source)) fs.copyFileSync(source, target);
+    }
+  }
+}
 
 const MAX_SEGMENTS = 4000;
 const MAX_GAP_MS = 90_000;
@@ -71,6 +138,7 @@ function toRow(data: MachineSnapshot, t: number, job: string): Row {
     i: data.inizioCiclo ? 1 : 0,
     f: data.fineCiclo ? 1 : 0,
     j: job || undefined,
+    w: data.waiting ? 1 : undefined,
   };
 }
 
@@ -82,7 +150,7 @@ function isActive(row: Row): boolean {
 function sameValues(a: Row, b: Row): boolean {
   return (
     a.p === b.p && a.l === b.l && a.s === b.s && a.d === b.d &&
-    a.a === b.a && a.i === b.i && a.f === b.f && a.j === b.j
+    a.a === b.a && a.i === b.i && a.f === b.f && a.j === b.j && a.w === b.w
   );
 }
 
@@ -111,29 +179,31 @@ export class DataStore {
   private lastRow: Row | null = null;
   // Time of the latest poll, even when nothing changed and no row was written.
   private lastTick = 0;
+  private unassignedRunning = false;
+  private pendingWaitSince: number | null = null;
   // Parsed rows are kept in memory so live views do not re-read the file every second.
   private rowsCache: Row[] | null = null;
   private sampleBytes = 0;
   private timer: NodeJS.Timeout | null = null;
-  private readonly pointerPath: string;
-
-  // baseDirectory is the fixed default; location.json inside it remembers a custom folder.
-  constructor(private readonly baseDirectory: string) {
+  private backupTimer: NodeJS.Timeout | null = null;
+  constructor(
+    private readonly baseDirectory: string,
+    private readonly backup: BackupManager | null = null,
+    private readonly backupSubdirectory = "",
+  ) {
     fs.mkdirSync(baseDirectory, { recursive: true });
-    this.pointerPath = path.join(baseDirectory, "location.json");
     this.directory = baseDirectory;
-    const custom = this.readPointer();
-    if (custom) {
-      try {
-        this.assertWritable(custom);
-        this.directory = custom;
-      } catch (error) {
-        console.warn("Saved data folder is unavailable, using the default:", error);
-      }
-    }
     this.useDirectory(this.directory);
     this.timer = setInterval(() => this.flush(), FLUSH_INTERVAL_MS);
     this.timer.unref();
+    this.backupTimer = setInterval(() => {
+      try {
+        this.syncBackup();
+      } catch (error) {
+        console.error("Could not update backup:", error);
+      }
+    }, BACKUP_INTERVAL_MS);
+    this.backupTimer.unref();
   }
 
   location(): { directory: string; defaultDirectory: string; isDefault: boolean } {
@@ -144,33 +214,28 @@ export class DataStore {
     };
   }
 
-  /** Moves the stored data to another folder and uses it from now on. */
-  setLocation(target: string): void {
-    if (typeof target !== "string" || !target.trim() || !path.isAbsolute(target.trim())) {
-      throw new Error("Enter the full path of the folder (e.g. D:\\DeltaData).");
-    }
+  backupLocation(): { directory: string | null; isConfigured: boolean } {
+    return this.backup?.location() ?? { directory: null, isConfigured: false };
+  }
+
+  setBackupLocation(target: string): void {
+    if (!this.backup) throw new Error("Backup is not available.");
     const next = path.resolve(target.trim());
-    if (next === path.resolve(this.directory)) return;
-    this.assertWritable(next);
-    this.flush();
-
-    // Never overwrite files already present in the destination: those are adopted as-is.
-    for (const name of ["samples.jsonl", "settings.json", "jobs.json", "cycle-production.json"]) {
-      const from = path.join(this.directory, name);
-      const to = path.join(next, name);
-      if (fs.existsSync(from) && !fs.existsSync(to)) {
-        fs.copyFileSync(from, to);
-        fs.rmSync(from, { force: true });
-      }
+    if (this.isSameOrInside(next, this.directory) || this.isSameOrInside(this.directory, next)) {
+      throw new Error("The backup folder must be separate from the main data folder.");
     }
+    this.flush();
+    this.backup.setLocation(target);
+    this.syncBackup();
+  }
 
-    this.directory = next;
-    this.useDirectory(next);
-    this.lastRow = null;
-    this.rowsCache = null;
-    const isDefault = next === path.resolve(this.baseDirectory);
-    if (isDefault) fs.rmSync(this.pointerPath, { force: true });
-    else fs.writeFileSync(this.pointerPath, JSON.stringify({ directory: next }), "utf8");
+  syncBackup(): void {
+    this.backup?.sync(this.directory, this.backupSubdirectory);
+  }
+
+  private isSameOrInside(candidate: string, parent: string): boolean {
+    const relative = path.relative(path.resolve(parent), path.resolve(candidate));
+    return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
   }
 
   private useDirectory(directory: string): void {
@@ -221,16 +286,16 @@ export class DataStore {
    * Records which Lavorazione the machine has loaded; later samples are tagged with it.
    * An empty value keeps the previous Lavorazione, so samples are never left without one.
    */
-  setActiveJob(job: JobInfo | null): void {
+  setActiveJob(job: JobInfo | null, explicit = false): void {
     const Lavorazione = job?.Lavorazione.trim().slice(0, 64) ?? "";
     if (!job || !Lavorazione) return;
     const ordine = job.numeroOrdine.trim().slice(0, 64);
     const qta = job.quantitaRichiesta.trim().slice(0, 32);
     const key = `${Lavorazione}\u0000${ordine}\u0000${qta}`;
-    if (key === this.lastReported) return;
+    if (!explicit && key === this.lastReported) return;
     const first = this.lastReported === null;
     this.lastReported = key;
-    if (key === this.dismissed) return;
+    if (!explicit && key === this.dismissed) return;
     this.dismissed = null;
     // After a restart the stored details win: they may have been edited by the user.
     if (first && Lavorazione === this.activeJob && this.jobMeta[Lavorazione]) return;
@@ -264,7 +329,18 @@ export class DataStore {
   }
 
   jobs(query: { search?: string; Lavorazione?: string; from?: number; to?: number } = {}): JobsResult {
-    const { rows, live } = this.liveRows();
+    const { rows: liveRows, live } = this.liveRows();
+    let rows = liveRows;
+    const pendingWaitSince = this.pendingWaitSince;
+    if (live && pendingWaitSince !== null) {
+      const last = liveRows[liveRows.length - 1];
+      if (last && pendingWaitSince <= last.t) {
+        const before = liveRows.filter((row) => row.t < pendingWaitSince);
+        const source = before[before.length - 1] ?? last;
+        const wait = { ...source, t: pendingWaitSince, w: 1 as const, i: 0 as const, f: 0 as const };
+        rows = [...before, wait, ...(last.t > wait.t ? [{ ...wait, t: last.t }] : [])];
+      }
+    }
     const lo = query.from ?? -Infinity;
     const hi = query.to ?? Infinity;
     const inRange = lo === -Infinity && hi === Infinity ? rows : rows.filter((row) => row.t >= lo && row.t <= hi);
@@ -315,6 +391,7 @@ export class DataStore {
     if (removed) this.rewriteRows(kept);
     // The next poll writes a fresh row so the live view carries on from here.
     this.lastRow = null;
+    this.headCache.at = 0;
     return removed;
   }
 
@@ -408,31 +485,6 @@ export class DataStore {
     return { rows: [...rows, { ...last, t: now }], live: true };
   }
 
-  private readPointer(): string | null {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(this.pointerPath, "utf8"));
-      return typeof parsed.directory === "string" && path.isAbsolute(parsed.directory)
-        ? parsed.directory
-        : null;
-    } catch {
-      return null;
-    }
-  }
-
-  private assertWritable(directory: string): void {
-    try {
-      fs.mkdirSync(directory, { recursive: true });
-      const probe = path.join(directory, `.write-test-${process.pid}`);
-      fs.writeFileSync(probe, "ok");
-      fs.rmSync(probe, { force: true });
-    } catch (error) {
-      throw new Error(
-        `Cannot write to this folder: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
-    }
-  }
-
   loadSettings(): ConnectionSettings | null {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.settingsPath, "utf8"));
@@ -457,22 +509,27 @@ export class DataStore {
   /** The Lavorazione first in the work queue: samples are attributed to it, not to the newest one. */
   private queueHead(now: number): string {
     if (now - this.headCache.at < 2000) return this.headCache.name;
-    let name = "";
-    try {
-      const result = this.jobs();
-      name = result.jobs.find((job) => job.queuePosition === 1)?.Lavorazione ?? "";
-    } catch {
-      name = "";
-    }
+    const result = this.jobs();
+    const name = result.jobs.find((job) => job.queuePosition === 1)?.Lavorazione ?? "";
     this.headCache = { at: now, name };
     return name;
   }
 
+  hasUnassignedRunningData(): boolean {
+    return this.unassignedRunning;
+  }
+
+  touch(now = Date.now(), waitSince: number | null = null): void {
+    this.lastTick = now;
+    this.pendingWaitSince = waitSince;
+  }
+
   record(data: MachineSnapshot, now = Date.now()): void {
     this.lastTick = now;
-    // Without a known Lavorazione a sample cannot be attributed to anything.
-    if (!this.activeJob) return;
-    const row = toRow(data, now, this.queueHead(now) || this.activeJob);
+    const job = this.queueHead(now) || this.activeJob;
+    this.unassignedRunning = !job && data.stato;
+    if (!job) return;
+    const row = toRow(data, now, job);
 
     if (!isActive(row)) {
       // Machine off: nothing is saved, except the single row that closes the work period
@@ -483,7 +540,7 @@ export class DataStore {
         last = rows[rows.length - 1] ?? null;
       }
       if (!last) return;
-      if (!isActive(last) && last.j === row.j) {
+      if (!isActive(last) && last.j === row.j && last.w === row.w) {
         this.lastRow = last;
         return;
       }
@@ -536,13 +593,24 @@ export class DataStore {
     fs.rmSync(this.jobsPath, { force: true });
     this.jobMeta = {};
     this.lastReported = null;
+    this.activeJob = "";
+    this.dismissed = null;
+    this.headCache = { at: 0, name: "" };
+    this.unassignedRunning = false;
     this.sampleBytes = 0;
   }
 
   close(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    if (this.backupTimer) clearInterval(this.backupTimer);
+    this.backupTimer = null;
     this.flush();
+    try {
+      this.syncBackup();
+    } catch (error) {
+      console.error("Could not update backup on close:", error);
+    }
   }
 
   private readRows(): Row[] {

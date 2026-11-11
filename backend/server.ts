@@ -1,10 +1,11 @@
 import crypto from "node:crypto";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { ConnectionManager } from "./connection-manager.js";
-import { DataStore } from "./data-store.js";
+import { BackupManager, DataStore } from "./data-store.js";
 import { OPCUAMachineService } from "./machine-service.js";
 import { QgrindManager } from "./qgrind-service.js";
 
@@ -30,6 +31,27 @@ function passwordMatches(value: unknown): boolean {
   const expected = Buffer.from(process.env.DELTA_DELETE_PASSWORD ?? "Ocima2026");
   const given = Buffer.from(value);
   return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+}
+
+function prepareStorageLayout(rootDirectory: string): {
+  deltaDirectory: string;
+  qgrindDirectory: string;
+  generalDirectory: string;
+} {
+  const deltaDirectory = path.join(rootDirectory, "delta");
+  const qgrindDirectory = path.join(rootDirectory, "qgrind");
+  const generalDirectory = path.join(rootDirectory, "general");
+  fsSync.mkdirSync(rootDirectory, { recursive: true });
+  fsSync.mkdirSync(deltaDirectory, { recursive: true });
+  fsSync.mkdirSync(qgrindDirectory, { recursive: true });
+  fsSync.mkdirSync(generalDirectory, { recursive: true });
+
+  return { deltaDirectory, qgrindDirectory, generalDirectory };
+}
+
+function pathsOverlap(first: string, second: string): boolean {
+  const relative = path.relative(path.resolve(first), path.resolve(second));
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
 function sendJson(
@@ -117,11 +139,17 @@ export async function startServer(options: StartServerOptions = {}) {
   const port = options.port ?? 3010;
   const dataDirectory =
     options.dataDirectory ?? process.env.DELTA_DATA_DIR ?? path.join(process.cwd(), "data");
-  const deltaStore = new DataStore(dataDirectory);
+  const layout = prepareStorageLayout(dataDirectory);
+  const backup = new BackupManager(dataDirectory, layout.generalDirectory);
+  const deltaStore = new DataStore(
+    layout.deltaDirectory,
+    backup,
+    "delta",
+  );
   const deltaMachine = new ConnectionManager(new OPCUAMachineService(), deltaStore);
   deltaMachine.start();
   // Each machine has its own link and its own data folder; the UI uses the same API shape for both.
-  const qgrindStore = new DataStore(path.join(dataDirectory, "qgrind"));
+  const qgrindStore = new DataStore(layout.qgrindDirectory, backup, "qgrind");
   const qgrindMachine = new QgrindManager(qgrindStore);
   qgrindMachine.start();
   const server = http.createServer(async (request, response) => {
@@ -198,7 +226,7 @@ export async function startServer(options: StartServerOptions = {}) {
           result = machine.read();
           break;
         case "/api/machine/status":
-          result = machine.status();
+          result = { ...machine.status(), unassignedRunning: store.hasUnassignedRunningData() };
           break;
         case "/api/machine/write":
           result = await machine.write(body);
@@ -267,12 +295,25 @@ export async function startServer(options: StartServerOptions = {}) {
           break;
         }
         case "/api/data/location":
-          result = { success: true, ...store.location() };
+          result = { success: true, ...store.location(), backup: backup.location() };
           break;
-        case "/api/data/set-location":
-          store.setLocation(input.directory as string);
-          result = { success: true, ...store.location() };
+        case "/api/data/set-backup-location": {
+          if (typeof input.directory !== "string" || !path.isAbsolute(input.directory.trim())) {
+            throw new Error("Enter the full path of the backup folder.");
+          }
+          const backupTarget = path.resolve(input.directory.trim());
+          if (
+            pathsOverlap(backupTarget, dataDirectory) ||
+            pathsOverlap(dataDirectory, backupTarget)
+          ) {
+            throw new Error("The backup folder must be separate from the main data folder.");
+          }
+          qgrindStore.flush();
+          deltaStore.setBackupLocation(input.directory as string);
+          qgrindStore.syncBackup();
+          result = { success: true, ...backup.location() };
           break;
+        }
         case "/api/data/clear":
           store.clear();
           result = { success: true };

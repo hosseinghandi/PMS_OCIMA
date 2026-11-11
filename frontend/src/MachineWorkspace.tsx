@@ -67,7 +67,7 @@ function ControlTab({ config, machine }: Omit<Props, "tab">) {
 
 /** Header and content of one machine: identical for every machine, only the config differs. */
 export function MachineWorkspace({ config, tab, machine }: Props) {
-  const { isConnected, reconnecting, backendOffline, statusError, error } = machine;
+  const { isConnected, reconnecting, backendOffline, statusError, error, unassignedRunning } = machine;
 
   const bannerMessage = backendOffline
     ? "Servizio locale non raggiungibile. Avvia il backend (npm run backend) e riprova."
@@ -103,6 +103,12 @@ export function MachineWorkspace({ config, tab, machine }: Props) {
             <ErrorBanner
               message={bannerMessage}
               tone={!backendOffline && !error && reconnecting ? "warning" : "error"}
+            />
+          )}
+          {unassignedRunning && (
+            <ErrorBanner
+              message="La macchina è in RUN senza una Lavorazione assegnata. Aggiungi una Lavorazione per registrare i dati; per Delta occorre prima fermare la macchina."
+              tone="warning"
             />
           )}
 
