@@ -40,3 +40,11 @@ including while it is still open; a late finish does not remove that warning.
 The six-hour check uses elapsed time, not RUN time. Existing manual production choices
 remain associated with their original cycle start time; review them after
 historical cycles are merged.
+
+When a machine runs without an assigned job, each completed cycle is recorded
+under its own numbered `Senza Lavorazione` entry. Rename an entry from the jobs
+screen to assign it; renaming to an existing job merges their recorded data.
+Once a job reaches its requested production quantity, new activity goes to the
+next queued job or, if none remains, to an unassigned entry in that machine's
+data folder. Unassigned entries do not take a place in the work queue. The existing 20 MB
+per-machine limit still applies, and the oldest samples are removed at the limit.

@@ -133,7 +133,7 @@ export async function downloadJobPdf(data: JobReportData, machineName: string): 
     machineName,
     filename: `Lavorazione-${name.replace(/[^\w-]+/g, "_")}-${fileDate()}.pdf`,
     title: `Lavorazione ${name}`,
-    subtitle: `${summary.ordine ? `Ordine ${summary.ordine} · ` : ""}dal ${dateTime(summary.firstSeen)} al ${dateTime(summary.lastSeen)}`,
+    subtitle: `${summary.ordine ? `Commessa ${summary.ordine} · ` : ""}dal ${dateTime(summary.firstSeen)} al ${dateTime(summary.lastSeen)}`,
     summary: [
       {
         label: "Produzione",
@@ -146,8 +146,7 @@ export async function downloadJobPdf(data: JobReportData, machineName: string): 
         value: String(summary.cycles - summary.qtaProdotta),
         note: "Cicli esclusi dalla produzione (X).",
       },
-      { label: data.cycleTimeIsRun ? "Tempo RUN medio" : "Ciclo medio", value: duration(summary.avgCycleMs), note: data.cycleTimeIsRun ? "Tempo medio in RUN per ciclo." : "Durata media da inizio a fine ciclo." },
-      { label: "Macchina run time", value: duration(summary.workMs), note: "Tempo con macchina in RUN." },
+      { label: "Tempo RUN totale", value: duration(summary.workMs), note: "Tempo con macchina in RUN." },
       { label: "Macchina inattiva", value: duration(inactiveMs(data.states)), note: "Tempo con macchina ferma (OFF)." },
       { label: "Allarmi", value: String(summary.alarms), note: `In allarme per ${duration(summary.alarmMs)}.` },
       {
@@ -180,7 +179,7 @@ export async function downloadPeriodPdf(period: { from: number; to: number }, jo
         value: String(total((j) => j.summary.cycles - j.summary.qtaProdotta)),
         note: "Cicli esclusi dalla produzione (X).",
       },
-      { label: "Macchina run time", value: duration(total((j) => j.summary.workMs)), note: "Tempo con macchina in RUN." },
+      { label: "Tempo RUN totale", value: duration(total((j) => j.summary.workMs)), note: "Tempo con macchina in RUN." },
       { label: "Macchina inattiva", value: duration(total((j) => inactiveMs(j.states))), note: "Tempo con macchina ferma (OFF)." },
       { label: "Allarmi", value: String(total((j) => j.summary.alarms)), note: "Allarmi registrati nel periodo." },
       {

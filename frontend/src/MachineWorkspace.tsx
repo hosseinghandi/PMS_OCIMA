@@ -107,7 +107,7 @@ export function MachineWorkspace({ config, tab, machine }: Props) {
           )}
           {unassignedRunning && (
             <ErrorBanner
-              message="La macchina è in RUN senza una Lavorazione assegnata. Aggiungi una Lavorazione per registrare i dati; per Delta occorre prima fermare la macchina."
+              message="La macchina è in RUN senza una Lavorazione assegnata. I dati sono registrati come Senza Lavorazione e possono essere rinominati."
               tone="warning"
             />
           )}

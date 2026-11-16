@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { BarChart3, Database, FileDown, RotateCcw } from "lucide-react";
+import { BarChart3, ChevronDown, ChevronUp, Database, FileDown, RotateCcw } from "lucide-react";
 import { downloadPeriodReport } from "../lib/jobReport";
 import { MachineStateChart } from "./HistoryChart";
 import { useTimeline, type TimeSelection } from "../hooks/useTimeline";
@@ -131,6 +131,7 @@ const fullDate = (t: number) =>
 
 // Shows what is stored (period, samples, Lavorazioni, disk use) and lets the user export a period.
 function AvailableData({ dataApi, machineName, timeline }: { dataApi: string; machineName: string; timeline: Timeline }) {
+  const [expanded, setExpanded] = useState(false);
   const { storage, jobs } = timeline;
   const { oldest, newest } = storage;
   const usedPercent = Math.min(100, (storage.usedBytes / storage.maxBytes) * 100);
@@ -138,24 +139,34 @@ function AvailableData({ dataApi, machineName, timeline }: { dataApi: string; ma
 
   return (
     <div className={`${card} p-4 flex flex-col gap-3`}>
-      <div className="flex items-center gap-2">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((open) => !open)}
+        className="flex w-full items-center gap-2 text-left cursor-pointer"
+      >
         <Database size={15} className="text-brand-600" />
-        <h3 className="text-xs font-bold uppercase tracking-wide text-muted">Dati disponibili</h3>
-      </div>
+        <span className="flex-1 text-xs font-bold uppercase tracking-wide text-muted">Dati disponibili</span>
+        {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+      </button>
       {hasData ? (
         <>
-          <p className="text-base font-bold text-ink">
-            Dal <span className="text-brand-700">{fullDate(oldest)}</span> al <span className="text-brand-700">{fullDate(newest)}</span>
-          </p>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-            <Stat label="Intervallo" value={fmtDuration(newest - oldest)} />
-            <Stat label="Campioni" value={storage.totalSamples.toLocaleString("it-IT")} />
-            <Stat label="Lavorazioni" value={String(jobs.filter((j) => j.job).length)} />
-            <Stat label="Archivio" value={`${fmtMb(storage.usedBytes)} / ${fmtMb(storage.maxBytes)} MB`} hint="oltre il limite i dati più vecchi vengono eliminati" />
-          </div>
-          <div className="h-1.5 rounded-full bg-canvas overflow-hidden">
-            <div className="h-full bg-brand-500" style={{ width: `${Math.max(usedPercent, 1)}%` }} />
-          </div>
+          {expanded && (
+            <>
+              <p className="text-base font-bold text-ink">
+                Dal <span className="text-brand-700">{fullDate(oldest)}</span> al <span className="text-brand-700">{fullDate(newest)}</span>
+              </p>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                <Stat label="Intervallo" value={fmtDuration(newest - oldest)} />
+                <Stat label="Campioni" value={storage.totalSamples.toLocaleString("it-IT")} />
+                <Stat label="Lavorazioni" value={String(jobs.filter((j) => j.job).length)} />
+                <Stat label="Archivio" value={`${fmtMb(storage.usedBytes)} / ${fmtMb(storage.maxBytes)} MB`} hint="oltre il limite i dati più vecchi vengono eliminati" />
+              </div>
+              <div className="h-1.5 rounded-full bg-canvas overflow-hidden">
+                <div className="h-full bg-brand-500" style={{ width: `${Math.max(usedPercent, 1)}%` }} />
+              </div>
+            </>
+          )}
           <PdfExport dataApi={dataApi} machineName={machineName} oldest={oldest} newest={newest} />
         </>
       ) : (

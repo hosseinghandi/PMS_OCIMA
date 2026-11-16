@@ -120,7 +120,7 @@ export function AddJobDialog({
           <input id="add-lavorazione" autoFocus value={Lavorazione} onChange={(e) => setLavorazione(e.target.value)} disabled={busy} placeholder="es. CMMS-998" className={input} />
         </div>
         <div>
-          <label htmlFor="add-ordine" className={labelClass}>Numero Ordine</label>
+          <label htmlFor="add-ordine" className={labelClass}>Numero Commessa</label>
           <input id="add-ordine" value={numeroOrdine} onChange={(e) => setNumeroOrdine(e.target.value)} disabled={busy} placeholder="es. ORD-2026-001" className={input} />
         </div>
         <div>

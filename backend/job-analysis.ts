@@ -10,7 +10,7 @@ const SUSPECT_GAP_MS = 60_000;
 export type JobInfo = { Lavorazione: string; numeroOrdine: string; quantitaRichiesta: string };
 export type JobMeta = Record<
   string,
-  { ordine: string; qta: string; lastSeen: number; addedAt?: number; manualOrder?: number }
+  { ordine: string; qta: string; lastSeen: number; addedAt?: number; manualOrder?: number; unassigned?: boolean }
 >;
 
 export type JobCycle = {
@@ -36,6 +36,7 @@ export type JobEvent = {
 
 export type JobSummary = {
   Lavorazione: string;
+  unassigned: boolean;
   ordine: string;
   qtaRichiesta: string;
   qtaProdotta: number;
@@ -112,6 +113,7 @@ export function analyzeJobs(
       g = {
         summary: {
           Lavorazione: key,
+          unassigned: key === "" || Boolean(meta[key]?.unassigned),
           ordine: meta[key]?.ordine ?? "",
           qtaRichiesta: meta[key]?.qta ?? "",
           qtaProdotta: 0,
@@ -344,7 +346,7 @@ export function analyzeJobs(
 
   // Work queue: jobs placed by hand come first in the order chosen; the rest follow oldest first,
   // so a new Lavorazione waits behind those still to finish. Finished jobs follow the queue.
-  const rank = (s: JobSummary) => (s.Lavorazione === "" ? 2 : s.stato === "finished" ? 1 : 0);
+  const rank = (s: JobSummary) => (s.Lavorazione === "" || meta[s.Lavorazione]?.unassigned ? 2 : s.stato === "finished" ? 1 : 0);
   const queue = [...groups.values()]
     .map((g) => g.summary)
     .filter((s) => rank(s) === 0)

@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { ArrowLeft, ClipboardList, FileDown, ListOrdered, Pencil, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronUp, ClipboardList, FileDown, ListOrdered, Pencil, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
 import { AddJobDialog, type AddJobValues } from "./AddJobDialog";
 import { QueueOrderDialog } from "./QueueOrderDialog";
 import { downloadJobPdf } from "../lib/jobReport";
 import { useJobs, isExcess } from "../hooks/useJobs";
 import { useTimeline } from "../hooks/useTimeline";
 import { MachineStateChart } from "./HistoryChart";
-import type { JobEvent, JobSummary } from "../types/types";
+import type { JobCycle, JobEvent, JobSummary } from "../types/types";
 
 const NO_FILTER = { from: null, to: null };
 const NO_JOB = "Senza Lavorazione";
@@ -25,6 +25,7 @@ function formatDuration(ms: number | null): string {
 const fmtNumber = (value: number) => value.toLocaleString("it-IT");
 const fmtDate = (t: number) => new Date(t).toLocaleString("it-IT");
 const fmtClock = (t: number) => new Date(t).toLocaleTimeString("it-IT");
+const fmtActivityDate = (t: number) => new Date(t).toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit" });
 const label = (job: JobSummary) => job.Lavorazione || NO_JOB;
 
 const eventText: Record<JobEvent["type"], string> = {
@@ -48,7 +49,8 @@ const eventTone: Record<JobEvent["type"], string> = {
   "cycle-end": "bg-blue-500",
 };
 
-function ActivityList({ events }: { events: JobEvent[] }) {
+function ActivityList({ events, cycles }: { events: JobEvent[]; cycles: JobCycle[] }) {
+  const suspicious = new Set(cycles.filter((cycle) => cycle.suspect).map((cycle) => cycle.start));
   const groups: { cycleStart?: number; events: JobEvent[] }[] = [];
   for (const event of events) {
     const last = groups[groups.length - 1];
@@ -60,21 +62,31 @@ function ActivityList({ events }: { events: JobEvent[] }) {
   }
   return (
     <div className="min-h-0 flex-1 overflow-y-auto text-sm pr-3 custom-scrollbar">
-      {groups.map((group, index) => (
-        <ul
-          key={`${group.cycleStart ?? "event"}-${index}`}
-          className={group.cycleStart !== undefined ? "bg-green-500/10 border-1 border-gray-600 rounded-lg px-2 mb-2 divide-y divide-line" : "divide-y divide-line"}
-          aria-label={group.cycleStart !== undefined ? `Ciclo iniziato alle ${fmtClock(group.cycleStart)}` : undefined}
-        >
-          {group.events.map((event, eventIndex) => (
-            <li key={`${event.t}-${event.type}-${eventIndex}`} className="flex items-center gap-2 py-2 px-1">
-              <span className={`w-2 h-2 rounded-full shrink-0 ${eventTone[event.type]}`} />
-              <span className="font-mono text-xs text-muted shrink-0">{fmtClock(event.t)}</span>
-              <span className="font-medium">{eventText[event.type]}{event.code ? ` #${event.code}` : ""}</span>
-            </li>
-          ))}
-        </ul>
-      ))}
+      {groups.map((group, index) => {
+        const cycleTone =
+          group.cycleStart === undefined
+            ? ""
+            : suspicious.has(group.cycleStart)
+              ? "bg-yellow-400/10"
+              : group.events.some((event) => event.type === "cycle-end")
+                ? "bg-green-500/10"
+                : "";
+        return (
+          <ul
+            key={`${group.cycleStart ?? "event"}-${index}`}
+            className={`${cycleTone} ${group.cycleStart !== undefined ? "border-1 border-gray-300 rounded-lg px-2 mb-2" : ""} divide-y divide-line`}
+            aria-label={group.cycleStart !== undefined ? `Ciclo iniziato alle ${fmtClock(group.cycleStart)}` : undefined}
+          >
+            {group.events.map((event, eventIndex) => (
+              <li key={`${event.t}-${event.type}-${eventIndex}`} className="flex items-center gap-2 py-2 px-1">
+                <span className={`w-2 h-2 rounded-full shrink-0 ${eventTone[event.type]}`} />
+                <span className="font-mono text-xs text-muted shrink-0">{fmtActivityDate(event.t)} {fmtClock(event.t)}</span>
+                <span className="font-medium">{eventText[event.type]}{event.code ? ` #${event.code}` : ""}</span>
+              </li>
+            ))}
+          </ul>
+        );
+      })}
     </div>
   );
 }
@@ -188,7 +200,7 @@ function EditJobDialog({
           <input className={field} value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
         </label>
         <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
-          Numero Ordine
+          Numero Commessa
           <input className={field} value={ordine} maxLength={64} onChange={(e) => setOrdine(e.target.value)} />
         </label>
         <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
@@ -288,6 +300,7 @@ export function JobsPanel({
   const [addOpen, setAddOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
+  const [chartOpen, setChartOpen] = useState(false);
   const { result, error, deleteJob, resetJob, editJob, toggleCycleProduction, setQueueOrder, resetQueueOrder } = useJobs(dataApi, search, selected);
   const [queueOpen, setQueueOpen] = useState(false);
   const queueItems = (result?.jobs ?? [])
@@ -350,7 +363,10 @@ export function JobsPanel({
       {dialog}
         <button
           type="button"
-          onClick={() => setSelected(null)}
+          onClick={() => {
+            setSelected(null);
+            setChartOpen(false);
+          }}
           className="self-start flex items-center gap-1.5 text-sm font-semibold text-muted hover:text-brand-600 cursor-pointer pt-1"
         >
           <ArrowLeft size={16} /> Tutte le Lavorazioni
@@ -376,7 +392,7 @@ export function JobsPanel({
                   <LiveBadge job={summary} />
                 </div>
                 <p className="text-sm text-muted mt-0.5">
-                  {summary.ordine ? `Ordine ${summary.ordine} · ` : ""}
+                  {summary.ordine ? `Commessa ${summary.ordine} · ` : ""}
                   dal {fmtDate(summary.firstSeen)}
                 </p>
               </div>
@@ -415,11 +431,11 @@ export function JobsPanel({
                 tone={summary.currentAlarm ? "alarm" : undefined}
               />
               <Stat title="Cicli totali" value={fmtNumber(summary.cycles)} sub="inclusi non produzione" />
-              <Stat title="Tempo RUN medio" value={formatDuration(summary.avgCycleMs)} />
+              <Stat title="Tempo RUN totale" value={formatDuration(summary.workMs)} />
             </div>
             <div className="flex flex-col gap-3 h-[calc(100vh-27rem)] min-h-[260px] pb-2">
-            <div className="grid grid-cols-1 lg:grid-cols-5 gap-3 flex-[3] min-h-0">
-              <div className="lg:col-span-3 min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-6">
+            <div className={`grid grid-cols-2 gap-3 min-h-0 ${chartOpen ? "flex-[3]" : "flex-1"}`}>
+              <div className="min-w-0 min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-4">
                 <h3 className="shrink-0 text-[11px] font-bold uppercase tracking-wide text-muted mb-2">
                   Cicli (inizio ciclo → fine ciclo)
                 </h3>
@@ -435,7 +451,7 @@ export function JobsPanel({
                   </p>
                 )}
                 {detail.cycles.length ? (
-                  <div className="min-h-0 flex-1 overflow-y-auto pr-3 custom-scrollbar">
+                  <div className="min-h-0 flex-1 overflow-auto pr-2 custom-scrollbar">
                   <table className="w-full text-sm font-mono">
                     <thead className="sticky top-0 bg-white shadow-xs">
                       <tr className="text-left text-[11px] text-muted">
@@ -451,7 +467,7 @@ export function JobsPanel({
                         return (
                         <tr
                           key={cycle.start}
-                          className={`hover:bg-brand-50/50 ${cycle.live ? "bg-brand-50" : ""}`}
+                          className={`hover:bg-brand-50/50 ${!cycle.suspect ? "bg-green-500/5" : ""} ${cycle.live ? "bg-brand-50" : ""}`}
                         >
                           <td className="py-2 px-1">{fmtDate(cycle.start)}</td>
                           <td className="py-2 px-1">
@@ -486,14 +502,16 @@ export function JobsPanel({
                                   alert(`Errore: ${err instanceof Error ? err.message : "Non riuscito a aggiornare"}`);
                                 }
                               }}
-                              className={`px-2 py-0.5 w-full rounded text-xs font-semibold transition cursor-pointer border ${
+                              className={`px-2 py-0.5 rounded text-xs font-semibold transition cursor-pointer border ${
                                 isProd
                                   ? "bg-green-100 text-green-700 border-green-300 hover:bg-green-200"
                                   : "bg-red-100 text-red-700 border-red-300 hover:bg-red-200"
                               }`}
                               title={isProd ? "Clicca per escludere dalla produzione" : "Clicca per includere nella produzione"}
+                              aria-label={isProd ? "Escludi dalla produzione" : "Includi nella produzione"}
+                              aria-pressed={isProd}
                             >
-                              {isProd ? "✓ Produzione" : "✗ No Prod"}
+                              {isProd ? "✓" : "✗"}
                             </button>
                           </td>
                         </tr>
@@ -507,30 +525,34 @@ export function JobsPanel({
                 )}
               </div>
 
-              <div className="lg:col-span-2 min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-6">
+              <div className="min-w-0 min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-6">
                 <h3 className="shrink-0 text-[11px] font-bold uppercase tracking-wide text-muted mb-2">
                   Attività macchina (live)
                 </h3>
                 {detail.events.length ? (
-                  <ActivityList events={detail.events} />
+                  <ActivityList events={detail.events} cycles={detail.cycles} />
                 ) : (
                   <p className="text-sm text-muted">Nessuna attività registrata.</p>
                 )}
               </div>
             </div>
-            <div className="flex-[2] min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-4">
-              <div className="shrink-0 flex items-center gap-4 mb-2">
-                <h3 className="text-[11px] font-bold uppercase tracking-wide text-muted whitespace-nowrap">
-                  Lavoro per Lavorazione
-                </h3>
-              </div>
-              <div className="min-h-0 flex-1">
+            <div className={`${chartOpen ? "flex-[2]" : "shrink-0"} min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-4`}>
+              <button
+                type="button"
+                aria-expanded={chartOpen}
+                onClick={() => setChartOpen((open) => !open)}
+                className={`shrink-0 flex items-center justify-between gap-4 text-left cursor-pointer ${chartOpen ? "mb-2" : ""}`}
+              >
+                <span className="text-[11px] font-bold uppercase tracking-wide text-muted">Lavoro per Lavorazione</span>
+                {chartOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </button>
+              {chartOpen && <div className="min-h-0 flex-1">
                 {jobStates.length ? (
                   <MachineStateChart states={jobStates} />
                 ) : (
                   <p className="text-sm text-muted">Nessun dato di stato per questa Lavorazione.</p>
                 )}
-              </div>
+              </div>}
             </div>
             </div>
           </>
@@ -575,7 +597,7 @@ export function JobsPanel({
               aria-label="Cerca Lavorazione"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Cerca Lavorazione o ordine..."
+              placeholder="Cerca Lavorazione o commessa..."
               className="w-full bg-white border border-line rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 shadow-xs"
             />
           </div>
@@ -648,29 +670,32 @@ export function JobsPanel({
         </div>
       ) : (
         <div className="bg-white rounded-xl border border-line shadow-sm overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full min-w-[960px] text-sm">
             <thead>
               <tr className="text-left text-xs uppercase tracking-wide text-muted border-b border-line bg-canvas/50">
                 <th className="px-2 py-3 w-10 text-center font-semibold">#</th>
                 <th className="px-4 py-3 font-semibold">Lavorazione</th>
-                <th className="px-3 py-3 font-semibold">Ordine</th>
-                <th className="px-3 py-3 text-right font-semibold">Produzione</th>
-                <th className="px-3 py-3 text-center font-semibold">Stato</th>
-                <th className="px-3 py-3 text-right font-semibold">Tempo attivo</th>
-                <th className="px-3 py-3 text-right font-semibold">Ultima attività</th>
+                <th className="px-3 py-3 font-semibold whitespace-nowrap">Numero Commessa</th>
+                <th className="px-3 py-3 font-semibold whitespace-nowrap">Produzione</th>
+                <th className="px-3 py-3 font-semibold">Stato</th>
+                <th className="px-3 py-3 font-semibold whitespace-nowrap">Tempo attivo</th>
+                <th className="px-3 py-3 font-semibold whitespace-nowrap">Ultima registrazione</th>
                 <th className="px-2 py-3 w-20" />
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
               {result.jobs.map((job) => {
                 const inQueue = job.queuePosition > 0;
+                const rowColor = job.unassigned
+                  ? "bg-yellow-400/10 hover:bg-yellow-400/20"
+                  : job.live && job.running
+                    ? "bg-green-500/10 hover:bg-green-500/20"
+                    : "hover:bg-brand-50/60";
                 return (
                 <tr
                   key={job.Lavorazione}
                   onClick={() => setSelected(job.Lavorazione)}
-                  className={`hover:bg-brand-50/60 cursor-pointer transition-colors ${
-                    job.queuePosition === 1 ? "bg-brand-50/50" : ""
-                  }`}
+                  className={`${rowColor} cursor-pointer transition-colors`}
                 >
                   <td className="px-2 py-3">
                     {inQueue ? (
@@ -690,39 +715,34 @@ export function JobsPanel({
                       <span className="block text-center text-muted">—</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 font-bold text-ink">
-                    <span className="inline-flex items-center gap-2">
-                      {label(job)}
-                      {job.queuePosition === 1 && (
-                        <span className="px-1.5 py-0.5 rounded bg-brand-100 text-brand-700 text-[10px] font-extrabold uppercase">
-                          In lavoro
-                        </span>
-                      )}
-                      <LiveBadge job={job} />
-                    </span>
+                  <td className="px-4 py-3 font-bold text-ink min-w-48">
+                    <span className="break-all">{label(job)}</span>
+                    {job.live && job.running && <span className="sr-only"> · Macchina in RUN</span>}
                   </td>
-                  <td className="px-3 py-3 font-mono">{job.ordine || "—"}</td>
-                  <td className="px-3 py-3 text-right font-mono font-bold">
+                  <td className="px-3 py-3 font-mono max-w-48 break-all">{job.ordine || "—"}</td>
+                  <td className="px-3 py-3 font-mono font-bold whitespace-nowrap tabular-nums">
                     <span className="text-brand-700">{job.qtaProdotta}</span>
                     <span className="text-muted">/</span>
                     <span>{job.qtaRichiesta || "—"}</span>
                   </td>
-                  <td className="px-3 py-3 text-center">
+                  <td className="px-3 py-3">
                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold ${
-                      job.stato === "in corso"
+                      job.currentAlarm
+                        ? "bg-red-100 text-red-700"
+                        : job.stato === "in corso"
                         ? "bg-blue-100 text-blue-700"
                         : job.stato === "finished"
                         ? "bg-green-100 text-green-700"
                         : "bg-red-100 text-red-700"
                     }`}>
                       {isExcess(job) && <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse" />}
-                      {job.stato === "in corso" ? "In corso" : job.stato === "finished" ? "Finito" : "Fermo"}
+                      {job.currentAlarm ? `Allarme #${job.currentAlarm}` : job.stato === "in corso" ? "In corso" : job.stato === "finished" ? "Finito" : "Fermo"}
                     </span>
                   </td>
-                  <td className="px-3 py-3 text-right font-mono font-bold text-brand-700">
+                  <td className="px-3 py-3 font-mono font-bold text-brand-700 whitespace-nowrap tabular-nums">
                     {formatDuration(job.workMs)}
                   </td>
-                  <td className="px-3 py-3 text-right text-muted">{fmtDate(job.lastSeen)}</td>
+                  <td className="px-3 py-3 text-muted whitespace-nowrap">{fmtDate(job.lastSeen)}</td>
                   <td className="px-2 py-3 text-right whitespace-nowrap">
                     <button
                       type="button"
@@ -754,6 +774,10 @@ export function JobsPanel({
               })}
             </tbody>
           </table>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-line px-4 py-2 text-xs text-muted">
+            <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-green-500/30" /> Macchina in RUN</span>
+            <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-yellow-400/40" /> Senza Lavorazione</span>
+          </div>
         </div>
       )}
     </section>

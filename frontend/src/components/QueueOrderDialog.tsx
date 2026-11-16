@@ -178,7 +178,7 @@ export function QueueOrderDialog({
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-bold truncate">{name}</p>
                   <p className="text-xs text-muted truncate">
-                    Ordine {item.ordine || "—"} · {item.produced}/{item.target || "—"} pezzi
+                    Commessa {item.ordine || "—"} · {item.produced}/{item.target || "—"} pezzi
                   </p>
                 </div>
                 {index === 0 && (

@@ -73,7 +73,7 @@ export function MesWritePanel({
 
         <form onSubmit={onSubmit} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <MesField
-            label="Numero Ordine"
+            label="Numero Commessa"
             value={numeroOrdine}
             onChange={onNumeroOrdineChange}
             disabled={locked}

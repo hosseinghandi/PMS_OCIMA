@@ -14,7 +14,7 @@ const TRIM_TARGET_BYTES = Math.floor(SAMPLES_LIMIT_BYTES * 0.8);
 const FLUSH_INTERVAL_MS = 5000;
 const BACKUP_INTERVAL_MS = 10 * 60 * 1000;
 const HEARTBEAT_MS = 30_000;
-export const DATA_FILES = ["samples.jsonl", "settings.json", "jobs.json", "cycle-production.json"] as const;
+export const DATA_FILES = ["samples.jsonl", "settings.json", "jobs.json", "cycle-production.json", "unassigned-sequence.json"] as const;
 const GENERAL_FILES = ["backup-location.json"] as const;
 
 export type MachineSnapshot = {
@@ -40,6 +40,7 @@ export type Row = {
   f: 0 | 1;
   j?: string;
   w?: 1;
+  h?: 1;
 };
 
 export type ConnectionSettings = {
@@ -150,7 +151,7 @@ function isActive(row: Row): boolean {
 function sameValues(a: Row, b: Row): boolean {
   return (
     a.p === b.p && a.l === b.l && a.s === b.s && a.d === b.d &&
-    a.a === b.a && a.i === b.i && a.f === b.f && a.j === b.j && a.w === b.w
+    a.a === b.a && a.i === b.i && a.f === b.f && a.j === b.j && a.w === b.w && a.h === b.h
   );
 }
 
@@ -180,6 +181,8 @@ export class DataStore {
   // Time of the latest poll, even when nothing changed and no row was written.
   private lastTick = 0;
   private unassignedRunning = false;
+  private unassignedJob: string | null = null;
+  private previousSnapshot: MachineSnapshot | null = null;
   private pendingWaitSince: number | null = null;
   // Parsed rows are kept in memory so live views do not re-read the file every second.
   private rowsCache: Row[] | null = null;
@@ -195,7 +198,13 @@ export class DataStore {
     fs.mkdirSync(baseDirectory, { recursive: true });
     this.directory = baseDirectory;
     this.useDirectory(this.directory);
-    this.timer = setInterval(() => this.flush(), FLUSH_INTERVAL_MS);
+    this.timer = setInterval(() => {
+      try {
+        this.flush();
+      } catch (error) {
+        console.error("Could not write samples:", error);
+      }
+    }, FLUSH_INTERVAL_MS);
     this.timer.unref();
     this.backupTimer = setInterval(() => {
       try {
@@ -250,7 +259,27 @@ export class DataStore {
     this.lastReported = null;
     // After a restart, carry on with the Lavorazione that was current before.
     this.activeJob =
-      Object.keys(this.jobMeta).sort((a, b) => this.jobMeta[b].lastSeen - this.jobMeta[a].lastSeen)[0] ?? "";
+      Object.keys(this.jobMeta).filter((name) => !this.jobMeta[name].unassigned)
+        .sort((a, b) => this.jobMeta[b].lastSeen - this.jobMeta[a].lastSeen)[0] ?? "";
+    const rows = this.readRows();
+    const last = rows[rows.length - 1];
+    if (last) {
+      this.previousSnapshot = {
+        pezziProdottiTot: last.p ?? 0,
+        pezziPlateau: last.l ?? 0,
+        stato: last.s === 1,
+        statoDeriva: last.d === 1,
+        allarme: last.a,
+        inizioCiclo: last.i === 1,
+        fineCiclo: last.f === 1 || last.h === 1,
+        waiting: last.w === 1,
+      };
+    }
+    if (last?.j && this.jobMeta[last.j]?.unassigned) {
+      this.activeJob = "";
+      const detail = analyzeJobs(rows, this.jobMeta, { Lavorazione: last.j }, last.j, undefined, this.cycleMode).detail;
+      if (detail?.cycles.some((cycle) => cycle.live)) this.unassignedJob = last.j;
+    }
     this.sampleBytes = fs.existsSync(this.samplesPath)
       ? fs.statSync(this.samplesPath).size
       : 0;
@@ -308,8 +337,9 @@ export class DataStore {
       qta: qta || known?.qta || "",
       lastSeen: Date.now(),
       addedAt: known?.addedAt ?? Date.now(),
+      unassigned: false,
     };
-    const keys = Object.keys(this.jobMeta);
+    const keys = Object.keys(this.jobMeta).filter((name) => !this.jobMeta[name].unassigned);
     if (keys.length > 1000) {
       keys
         .filter((name) => name !== Lavorazione)
@@ -322,11 +352,7 @@ export class DataStore {
 
   private saveJobMeta(): void {
     this.headCache.at = 0;
-    try {
-      fs.writeFileSync(this.jobsPath, JSON.stringify(this.jobMeta), "utf8");
-    } catch (error) {
-      console.error("Could not save job details:", error);
-    }
+    fs.writeFileSync(this.jobsPath, JSON.stringify(this.jobMeta), "utf8");
   }
 
   jobs(query: { search?: string; Lavorazione?: string; from?: number; to?: number } = {}): JobsResult {
@@ -370,6 +396,7 @@ export class DataStore {
       this.dismissed = this.lastReported;
       this.activeJob = "";
     }
+    if (Lavorazione === this.unassignedJob) this.unassignedJob = null;
     return removed;
   }
 
@@ -424,6 +451,10 @@ export class DataStore {
       this.lastRow = null;
       // New samples of the loaded Lavorazione carry on under the new name.
       if (Lavorazione === this.activeJob) this.activeJob = name;
+      if (Lavorazione === this.unassignedJob) {
+        this.unassignedJob = null;
+        this.activeJob = name;
+      }
     }
     const addedAt = Math.min(old?.addedAt ?? Infinity, target?.addedAt ?? Infinity);
     this.jobMeta[name] = {
@@ -434,6 +465,7 @@ export class DataStore {
       ...(old?.manualOrder !== undefined || target?.manualOrder !== undefined
         ? { manualOrder: old?.manualOrder ?? target?.manualOrder }
         : {}),
+      ...(!renamed && old?.unassigned ? { unassigned: true } : {}),
     };
     this.saveJobMeta();
   }
@@ -520,6 +552,40 @@ export class DataStore {
     return this.unassignedRunning;
   }
 
+  private createUnassignedJob(now: number): string {
+    const sequencePath = path.join(this.directory, "unassigned-sequence.json");
+    let sequence = 0;
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(sequencePath, "utf8"));
+      if (typeof parsed !== "number" || !Number.isSafeInteger(parsed) || parsed < 0) {
+        throw new Error("Invalid unassigned job sequence.");
+      }
+      sequence = parsed;
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    }
+    const occupied = new Set([
+      ...Object.keys(this.jobMeta),
+      ...this.readRows().flatMap((row) => row.j ? [row.j] : []),
+    ].map((name) => name.toLowerCase()));
+    let name: string;
+    do {
+      sequence++;
+      name = `Senza Lavorazione ${sequence}`;
+    } while (occupied.has(name.toLowerCase()));
+    const temp = `${sequencePath}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify(sequence), "utf8");
+    fs.renameSync(temp, sequencePath);
+    this.jobMeta[name] = { ordine: "", qta: "", lastSeen: now, addedAt: now, unassigned: true };
+    try {
+      this.saveJobMeta();
+    } catch (error) {
+      delete this.jobMeta[name];
+      throw error;
+    }
+    return name;
+  }
+
   touch(now = Date.now(), waitSince: number | null = null): void {
     this.lastTick = now;
     this.pendingWaitSince = waitSince;
@@ -527,12 +593,32 @@ export class DataStore {
 
   record(data: MachineSnapshot, now = Date.now()): void {
     this.lastTick = now;
-    const job = this.queueHead(now) || this.activeJob;
-    this.unassignedRunning = !job && data.stato;
+    const previous = this.previousSnapshot;
+    let job = this.queueHead(now);
+    if (job && this.unassignedJob) this.unassignedJob = null;
+    if (!job) {
+      if (!this.unassignedJob) {
+        const newActivity = data.stato ||
+          (data.inizioCiclo && !previous?.inizioCiclo) ||
+          data.waiting ||
+          data.allarme !== 0 ||
+          (!this.lastRow && (data.stato || data.inizioCiclo || data.waiting || data.allarme !== 0));
+        if (newActivity) this.unassignedJob = this.createUnassignedJob(now);
+      }
+      job = this.unassignedJob ?? "";
+    }
+    this.previousSnapshot = data;
+    this.unassignedRunning = !!this.jobMeta[job]?.unassigned && data.stato;
     if (!job) return;
     const row = toRow(data, now, job);
+    if (previous?.fineCiclo && data.fineCiclo &&
+      (!this.lastRow || this.lastRow.j !== job || this.lastRow.f === 0)) {
+      row.f = 0;
+      // Remember the held signal without treating it as a new job's finish edge.
+      row.h = 1;
+    }
 
-    if (!isActive(row)) {
+    if (!isActive(row) && !row.w) {
       // Machine off: nothing is saved, except the single row that closes the work period
       // (or marks a new Lavorazione) so the end of the activity is never lost.
       let last = this.lastRow;
@@ -554,6 +640,15 @@ export class DataStore {
     }
     this.lastRow = row;
     this.pending.push(row);
+    if (data.fineCiclo && !previous?.fineCiclo) {
+      this.headCache.at = 0;
+      if (job === this.unassignedJob) {
+        this.unassignedJob = null;
+      } else if ((data.stato || data.waiting || data.allarme !== 0) && this.queueHead(now) !== job) {
+        // Attribute activity after the finishing edge to the next job at the same timestamp.
+        this.record(data, now);
+      }
+    }
     if (this.pending.length >= 100) this.flush();
   }
 
@@ -561,14 +656,16 @@ export class DataStore {
     if (!this.pending.length) return;
     const rows = this.pending;
     const chunk = rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
+    fs.appendFileSync(this.samplesPath, chunk, "utf8");
     this.pending = [];
-    try {
-      fs.appendFileSync(this.samplesPath, chunk, "utf8");
-      this.rowsCache?.push(...rows);
-      this.sampleBytes += Buffer.byteLength(chunk);
-      if (this.sampleBytes > SAMPLES_LIMIT_BYTES) this.trim();
-    } catch (error) {
-      console.error("Could not write samples:", error);
+    this.rowsCache?.push(...rows);
+    this.sampleBytes += Buffer.byteLength(chunk);
+    if (this.sampleBytes > SAMPLES_LIMIT_BYTES) {
+      try {
+        this.trim();
+      } catch (error) {
+        console.error("Could not trim samples:", error);
+      }
     }
   }
 
@@ -598,6 +695,8 @@ export class DataStore {
     this.dismissed = null;
     this.headCache = { at: 0, name: "" };
     this.unassignedRunning = false;
+    this.unassignedJob = null;
+    this.previousSnapshot = null;
     this.sampleBytes = 0;
   }
 
