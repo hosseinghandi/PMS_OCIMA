@@ -25,6 +25,7 @@
     "jspdf-autotable": "^5.0.9",
     "lucide-react": "^1.55.0",
     "node-opcua": "^2.187.5",
+    "pg": "8.13.3",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "tailwindcss": "^4.3.3"
@@ -32,6 +33,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.13.3",
+    "@types/pg": "8.11.11",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",

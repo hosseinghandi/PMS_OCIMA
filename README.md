@@ -1,5 +1,66 @@
 # PMS OCIMA
 
+## Mikron / StateMonitor
+
+Mikron has the same Controllo, Lavorazioni and Analisi navigation as the other
+machines. Its data comes from StateMonitor, not the platform's local job queue.
+Lavorazione is the StateMonitor job number; a job is identified by its number,
+workstep and batch. The latest reported quantities are shown, not quantities
+inferred from cycles. A database insert does not mean StateMonitor has
+accepted the job: check the import status and message in Lavorazioni.
+The job detail shows a scrollable history of reported status transitions and
+their quantities, with StateMonitor colours for the observed job states.
+StateMonitor can report quantity changes separately from status changes; a
+quantity-only record does not replace the current job status.
+
+Enable the StateMonitor external reporting database and job data import.
+The app automatically selects the unique active `TNC620` machine and uses
+external machine-ID mapping. The corresponding `EXTERNAL_ID` must be
+configured in `JOB_IMPORT_MACHINE_MAPPING_V2`. The PostgreSQL user
+needs SELECT on the reporting tables and INSERT on `public.job_import_v2`.
+The connection defaults to
+`localhost:28010`, database `statemonitor`, user `statemonitor`, schema
+`public`. Set `STATEMONITOR_PASSWORD` (or `postgresPassword`) in the process
+environment or the working directory's `.env`. For an installed app started
+elsewhere, set `STATEMONITOR_ENV_FILE` to the file's absolute path. Optional
+settings are `STATEMONITOR_HOST`, `STATEMONITOR_PORT`, `STATEMONITOR_DATABASE`,
+`STATEMONITOR_USER`, and `STATEMONITOR_MACHINE_NAME`. Restart the backend after changes. `.env` files are
+ignored by Git; never commit credentials. The StateMonitor API is local-only;
+do not expose the development proxy to untrusted networks.
+
+The form sends real jobs. Lavorazione, workstep, batch number and production
+quantity are required. Batch quantity and part name are optional. If batch
+quantity is omitted, the app sends the batch number as the batch quantity;
+in that case the batch number must be between 1 and 2,147,483,647. The
+advanced options allow an optional priority, planned start, latest end and
+description. Dates are stored as local wall-clock times in StateMonitor's
+timestamp-without-time-zone columns; leave fields empty to omit them.
+StateMonitor normally polls every 30 seconds; the workspace refreshes every 10 seconds.
+Retry an uncertain submission with unchanged fields; the external ID is retained
+in the browser until a successful response or an explicit reset. Check the
+previous result before starting a new submission. Form values are not retained
+across restarts.
+
+The latest reported machine state does not prove that the machine is online.
+Both job submission forms are blocked unless the latest reported state is
+`IDLE`; the backend checks it again before inserting a new job. This is based
+on StateMonitor reporting and is not a real-time machine safety interlock.
+The control page distinguishes database connectivity from the last reported
+machine connection and displays machine messages without classifying them as
+active alarms.
+Productive time is attributed only when exactly one active job can be verified
+from the job history; otherwise it is left unassigned or marked unverifiable.
+Unknown machine states are not treated as stopped or alarms. Graphs and times
+end at the last available event, rather than assuming the last state is still
+current. The workspace reads at most 5,000 recent rows per reporting table and
+warns when this limit is reached; job attribution is disabled if job history
+is truncated. Reporting may be delayed or incomplete depending on StateMonitor
+and machine configuration. PDF quantities are the latest reported totals, not
+production within the selected period.
+
+Editing, deleting, resetting, reordering and manually changing cycle production
+are not performed locally for Mikron; manage these actions in StateMonitor.
+
 The desktop app stores its main data in the current user's Electron user-data
 folder, under `data/delta`, `data/qgrind`, and `data/general`. The main
 location cannot be changed. File > Configura cartella backup continues to

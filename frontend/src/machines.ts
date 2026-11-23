@@ -1,4 +1,4 @@
-export type MachineId = "delta" | "qgrind";
+export type MachineId = "delta" | "qgrind" | "mikron";
 export type Tab = "control" | "jobs" | "analysis";
 
 export const tabTitles: Record<Tab, string> = {
@@ -48,6 +48,19 @@ export const machines: MachineConfig[] = [
     defaultPort: 5000,
     portLabel: "",
     writeChannel: "",
+    hasCycleSignals: false,
+    lockWhileRunning: true,
+  },
+  {
+    id: "mikron",
+    label: "Mikron VCE 1200 Pro",
+    subtitle: "StateMonitor",
+    api: "statemonitor",
+    dataApi: "statemonitor-tcn620",
+    defaultIp: "localhost",
+    defaultPort: 28010,
+    portLabel: "",
+    writeChannel: "StateMonitor",
     hasCycleSignals: false,
     lockWhileRunning: true,
   },

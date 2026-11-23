@@ -1,5 +1,6 @@
 import type { FormEvent } from "react";
 import { CheckCircle2, FileText, Send } from "lucide-react";
+import { StateMonitorAdvancedFields, type StateMonitorAdvanced } from "./StateMonitorAdvancedFields";
 
 type MesWritePanelProps = {
   isConnected: boolean;
@@ -13,6 +14,20 @@ type MesWritePanelProps = {
   onQuantitaChange: (value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   channel?: string;
+  busy?: boolean;
+  blockedReason?: string | null;
+  stateMonitor?: {
+    workstep: string;
+    batch: string;
+    batchQuantity: string;
+    itemName: string;
+    advanced: StateMonitorAdvanced;
+    onWorkstepChange: (value: string) => void;
+    onBatchChange: (value: string) => void;
+    onBatchQuantityChange: (value: string) => void;
+    onItemNameChange: (value: string) => void;
+    onAdvancedChange: (value: StateMonitorAdvanced) => void;
+  };
 };
 
 type FieldProps = {
@@ -56,8 +71,11 @@ export function MesWritePanel({
   onQuantitaChange,
   onSubmit,
   channel = "Canale Scrittura OPC UA",
+  busy = false,
+  blockedReason,
+  stateMonitor,
 }: MesWritePanelProps) {
-  const locked = !isConnected || machineRunning;
+  const locked = !isConnected || machineRunning || busy || Boolean(blockedReason);
   return (
     <section className="bg-white border border-line rounded-xl p-4 shadow-sm">
       <div>
@@ -72,13 +90,13 @@ export function MesWritePanel({
         </div>
 
         <form onSubmit={onSubmit} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <MesField
+          {!stateMonitor && <MesField
             label="Numero Commessa"
             value={numeroOrdine}
             onChange={onNumeroOrdineChange}
             disabled={locked}
             placeholder="es. ORD-2026-001"
-          />
+          />}
           <MesField
             label="Lavorazione"
             value={Lavorazione}
@@ -86,6 +104,10 @@ export function MesWritePanel({
             disabled={locked}
             placeholder="es. CMMS-998"
           />
+          {stateMonitor && <>
+            <MesField label="Fase di lavoro" value={stateMonitor.workstep} onChange={stateMonitor.onWorkstepChange} disabled={locked} placeholder="es. 10" />
+            <MesField label="Lotto" value={stateMonitor.batch} onChange={stateMonitor.onBatchChange} disabled={locked} placeholder="es. 1" />
+          </>}
           <MesField
             label="Quantità Produzione"
             value={quantita}
@@ -93,10 +115,16 @@ export function MesWritePanel({
             disabled={locked}
             placeholder="es. 100"
           />
+          {stateMonitor && <>
+            <MesField label="Quantità lotto (opzionale)" value={stateMonitor.batchQuantity} onChange={stateMonitor.onBatchQuantityChange} disabled={locked} placeholder="Numero lotto se omessa" />
+            <MesField label="Nome pezzo (opzionale)" value={stateMonitor.itemName} onChange={stateMonitor.onItemNameChange} disabled={locked} placeholder="Nome pezzo" />
+            <p className="sm:col-span-3 text-xs text-muted">Lavorazione, fase, lotto e quantità produzione sono obbligatori. Se omessa, la quantità lotto sarà uguale al numero lotto. L'esito dell'importazione sarà visibile nelle Lavorazioni.</p>
+            <StateMonitorAdvancedFields value={stateMonitor.advanced} onChange={stateMonitor.onAdvancedChange} disabled={locked} />
+          </>}
 
-          {machineRunning && (
+          {(blockedReason || machineRunning) && (
             <div role="alert" className="sm:col-span-3 text-xs font-semibold bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2 rounded-lg">
-              Macchina in Lavorazioni (RUN): la scrittura dei parametri è bloccata finché non si ferma.
+              {blockedReason ?? "Macchina in Lavorazioni (RUN): la scrittura dei parametri è bloccata finché non si ferma."}
             </div>
           )}
 
@@ -119,7 +147,7 @@ export function MesWritePanel({
 
       <div className="mt-3 pt-2 border-t border-line text-[11px] text-muted flex justify-between">
         <span>{channel}</span>
-        <span className="font-mono">Node Tags Attivi</span>
+        <span className="font-mono">{stateMonitor ? "PostgreSQL" : "Node Tags Attivi"}</span>
       </div>
     </section>
   );

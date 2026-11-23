@@ -1,48 +1,61 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffectEvent, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { StateMonitorAdvancedFields, type StateMonitorAdvanced } from "./StateMonitorAdvancedFields";
 
 export interface AddJobValues {
   numeroOrdine: string;
   Lavorazione: string;
   quantita: string;
+  workstep?: string;
+  batch?: string;
+  batchQuantity?: string;
+  itemName?: string;
+  advanced?: StateMonitorAdvanced;
 }
 
-const FOCUSABLE = 'button:not([disabled]), input:not([disabled])';
+const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), summary';
 
 export function AddJobDialog({
   onClose,
   onSubmit,
+  stateMonitor = false,
 }: {
   onClose: () => void;
   onSubmit: (values: AddJobValues) => Promise<{ success: boolean; message?: string }>;
+  stateMonitor?: boolean;
 }) {
   const [numeroOrdine, setNumeroOrdine] = useState("");
   const [Lavorazione, setLavorazione] = useState("");
   const [quantita, setQuantita] = useState("");
+  const [workstep, setWorkstep] = useState("");
+  const [batch, setBatch] = useState("");
+  const [batchQuantity, setBatchQuantity] = useState("");
+  const [itemName, setItemName] = useState("");
+  const [advanced, setAdvanced] = useState<StateMonitorAdvanced>({ priority: "", plannedStart: "", latestEnd: "", description: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const panelRef = useRef<HTMLFormElement>(null);
   const busyRef = useRef(false);
   const titleId = useId();
-  const dirty = Boolean(numeroOrdine || Lavorazione || quantita);
+  const dirty = Boolean(numeroOrdine || Lavorazione || quantita || workstep || batch || batchQuantity || itemName || Object.values(advanced).some(Boolean));
 
   const requestClose = () => {
     if (busyRef.current) return;
     if (dirty && !window.confirm("Scartare i dati inseriti?")) return;
     onClose();
   };
-  const closeRef = useRef(requestClose);
-  closeRef.current = requestClose;
+  const closeOnEscape = useEffectEvent(requestClose);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    panelRef.current?.querySelector<HTMLInputElement>("input")?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        closeRef.current();
+        closeOnEscape();
         return;
       }
       if (event.key !== "Tab" || !panelRef.current) return;
@@ -73,11 +86,15 @@ export function AddJobDialog({
     const qty = quantita.trim();
     if (!name) return setError("Inserisci il nome della Lavorazione.");
     if (qty && !/^[1-9]\d*$/.test(qty)) return setError("La quantità deve essere un numero intero maggiore di zero.");
+    if (stateMonitor && (!workstep.trim() || !/^\d+$/.test(batch) || !/^[1-9]\d*$/.test(qty) || (batchQuantity && !/^[1-9]\d*$/.test(batchQuantity)))) {
+      return setError("Inserisci fase, lotto e quantità valide.");
+    }
     busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      const result = await onSubmit({ numeroOrdine: numeroOrdine.trim(), Lavorazione: name, quantita: qty });
+      const result = await onSubmit({ numeroOrdine: numeroOrdine.trim(), Lavorazione: name, quantita: qty,
+        ...(stateMonitor ? { workstep: workstep.trim(), batch, batchQuantity, itemName: itemName.trim(), advanced } : {}) });
       if (!result.success) throw new Error(result.message || "Invio parametri fallito.");
       onClose();
     } catch (err) {
@@ -104,12 +121,12 @@ export function AddJobDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         onSubmit={(event) => void submit(event)}
-        className="w-full max-w-sm bg-white rounded-xl border border-line shadow-xl p-5 flex flex-col gap-3"
+        className="w-full max-w-sm max-h-[85vh] overflow-y-auto custom-scrollbar bg-white rounded-xl border border-line shadow-xl p-5 flex flex-col gap-3"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 id={titleId} className="text-base font-bold">Aggiungi Lavorazione</h3>
-            <p className="text-xs text-muted mt-1">I dati vengono inviati alla macchina e la Lavorazione entra in coda.</p>
+            <p className="text-xs text-muted mt-1">{stateMonitor ? "Lavorazione, fase, lotto e quantità produzione sono obbligatori. L'esito sarà mostrato nelle Lavorazioni." : "I dati vengono inviati alla macchina e la Lavorazione entra in coda."}</p>
           </div>
           <button type="button" aria-label="Chiudi" onClick={requestClose} disabled={busy} className="p-1.5 rounded-md text-muted hover:bg-canvas cursor-pointer">
             <X size={16} />
@@ -117,16 +134,24 @@ export function AddJobDialog({
         </div>
         <div>
           <label htmlFor="add-lavorazione" className={labelClass}>Lavorazione</label>
-          <input id="add-lavorazione" autoFocus value={Lavorazione} onChange={(e) => setLavorazione(e.target.value)} disabled={busy} placeholder="es. CMMS-998" className={input} />
+          <input id="add-lavorazione" value={Lavorazione} onChange={(e) => setLavorazione(e.target.value)} disabled={busy} placeholder="es. CMMS-998" className={input} />
         </div>
-        <div>
+        {!stateMonitor && <div>
           <label htmlFor="add-ordine" className={labelClass}>Numero Commessa</label>
           <input id="add-ordine" value={numeroOrdine} onChange={(e) => setNumeroOrdine(e.target.value)} disabled={busy} placeholder="es. ORD-2026-001" className={input} />
-        </div>
+        </div>}
         <div>
           <label htmlFor="add-quantita" className={labelClass}>Quantità Produzione</label>
           <input id="add-quantita" inputMode="numeric" value={quantita} onChange={(e) => setQuantita(e.target.value)} disabled={busy} placeholder="es. 100" className={input} />
         </div>
+        {stateMonitor && <>
+          <label className={labelClass}>Fase di lavoro<input value={workstep} onChange={(e) => setWorkstep(e.target.value)} maxLength={50} disabled={busy} className={`${input} mt-1`} /></label>
+          <label className={labelClass}>Lotto<input value={batch} onChange={(e) => setBatch(e.target.value)} inputMode="numeric" disabled={busy} className={`${input} mt-1`} /></label>
+          <label className={labelClass}>Quantità lotto (opzionale)<input value={batchQuantity} onChange={(e) => setBatchQuantity(e.target.value)} inputMode="numeric" disabled={busy} className={`${input} mt-1`} /></label>
+          <p className="text-xs text-muted">Se omessa, la quantità lotto sarà uguale al numero lotto.</p>
+          <label className={labelClass}>Nome pezzo (opzionale)<input value={itemName} onChange={(e) => setItemName(e.target.value)} maxLength={250} disabled={busy} className={`${input} mt-1`} /></label>
+          <StateMonitorAdvancedFields value={advanced} onChange={setAdvanced} disabled={busy} />
+        </>}
         {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" disabled={busy} onClick={requestClose} className="px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:bg-canvas cursor-pointer disabled:opacity-40">

@@ -59,6 +59,7 @@ const MIN_SEGMENT_WIDTH = 4;
 const WIDTH = 1000;
 const HEIGHT = 230;
 
+const defaultIsActive = (point: HistoryPoint) => point.value > 0;
 const defaultFormat = (value: number) => {
   if (!Number.isFinite(value)) return "0";
   if (Math.abs(value) >= 1000) return value.toLocaleString("it-IT", { maximumFractionDigits: 1 });
@@ -74,7 +75,7 @@ const formatShortTime = (t: number) =>
 const HistoryChart = ({
   points = [],
   series,
-  isActive = (p) => p.value > 0,
+  isActive = defaultIsActive,
   formatValue = defaultFormat,
   yDomain,
   yTicks,
@@ -106,7 +107,7 @@ const HistoryChart = ({
           };
         })
         .filter((s) => s.points.length > 0),
-    [series, limit],
+    [series, limit, isActive],
   );
   const selected = groups.find((g) => g.id === selectedId) ?? groups[0];
   const color = isGroup ? (selected?.color ?? COLORS[0]) : COLORS[0];
@@ -204,7 +205,7 @@ const HistoryChart = ({
       }
     }
     return { items, placed, labels: spaced };
-  }, [ordered, minVal, maxVal, minInactiveMs]);
+  }, [ordered, minVal, maxVal, minInactiveMs, isActive]);
 
   const handleMouseMove = (event: React.MouseEvent<SVGElement>) => {
     if (layout.placed.length === 0) return;
@@ -439,33 +440,36 @@ const HistoryChart = ({
   );
 };
 
-const STATE_LEVEL = { stop: 0, run: 1, alarm: 2 } as const;
+const STATE_LEVEL = { stop: 0, run: 1, alarm: 2, unknown: 3 } as const;
 const MIN_SAMPLES = 10;
-const STATE_TEXT = { stop: "OFF", run: "ON", alarm: "ERRORE" } as const;
+const STATE_TEXT = { stop: "OFF", run: "ON", alarm: "ERRORE", unknown: "NON DISPONIBILE" } as const;
 
 export function MachineStateChart({
   states,
   fill = true,
+  stopLabel = "OFF",
 }: {
-  states: { from: number; to: number; state: "run" | "stop" | "alarm"; job: string; code: number }[];
+  states: { from: number; to: number; state: "run" | "stop" | "alarm" | "unknown"; job: string; code: number }[];
   fill?: boolean;
+  stopLabel?: string;
 }) {
   const [chosen, setChosen] = useState<number | null>(MIN_SAMPLES);
   const total = states.length;
+  const hasUnknown = states.some((state) => state.state === "unknown");
   const min = Math.min(MIN_SAMPLES, total);
   const shown = chosen === null ? total : Math.min(Math.max(chosen, min), total);
   const points = useMemo<HistoryPoint[]>(
     () =>
       states.slice(-shown).flatMap((s) => {
         const level = STATE_LEVEL[s.state];
-        const label = s.state === "alarm" ? `ERRORE #${s.code}` : STATE_TEXT[s.state];
+        const label = s.state === "alarm" ? `ERRORE #${s.code}` : s.state === "stop" ? stopLabel : STATE_TEXT[s.state];
         const meta = s.job || "Senza Lavorazione";
         return [
           { t: s.from, value: level, label, meta },
           { t: s.to, value: level, label, meta },
         ];
       }),
-    [states, shown],
+    [states, shown, stopLabel],
   );
   return (
     <div className={fill ? "flex h-full min-h-0 flex-col gap-2" : "flex flex-col gap-2"}>
@@ -491,12 +495,14 @@ export function MachineStateChart({
         <HistoryChart
           points={points}
           fill={fill}
-          yDomain={[0, 2]}
+          yDomain={[0, hasUnknown ? 3 : 2]}
           yTicks={[
-            { value: 2, label: "ERRORE" },
+            ...(hasUnknown ? [{ value: 3, label: "N/D" }] : []),
+            ...(!hasUnknown || states.some((s) => s.state === "alarm") ? [{ value: 2, label: "ERRORE" }] : []),
             { value: 1, label: "ON" },
-            { value: 0, label: "OFF" },
+            { value: 0, label: stopLabel },
           ]}
+          inactiveLabel={stopLabel === "OFF" ? "MACCHINA INATTIVA" : stopLabel}
           minInactiveMs={5000}
         />
       </div>

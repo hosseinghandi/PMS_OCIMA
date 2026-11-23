@@ -4,6 +4,7 @@ import { useMachine } from "./hooks/useMachine";
 import { useExcessCount } from "./hooks/useJobs";
 import { machines, type MachineId, type Tab } from "./machines";
 import { MachineWorkspace } from "./MachineWorkspace";
+import { StateMonitorWorkspace } from "./components/StateMonitorWorkspace";
 
 const tabs = [
   { id: "control", label: "Controllo", icon: Gauge },
@@ -11,7 +12,7 @@ const tabs = [
   { id: "analysis", label: "Analisi", icon: BarChart3 },
 ] as const;
 
-const [delta, qgrind] = machines;
+const [delta, qgrind, mikron] = machines;
 
 export function App() {
   // Both links stay alive in the background; the sidebar only chooses what is shown.
@@ -21,21 +22,27 @@ export function App() {
   };
   const [active, setActive] = useState<MachineId>("delta");
   const [tab, setTab] = useState<Tab>("control");
+  const [deltaOpen, setDeltaOpen] = useState(true);
   const [qgrindOpen, setQgrindOpen] = useState(false);
-  const excess: Record<MachineId, number> = {
+  const [mikronOpen, setMikronOpen] = useState(false);
+  const excess: Record<"delta" | "qgrind", number> = {
     delta: useExcessCount(delta.dataApi),
     qgrind: useExcessCount(qgrind.dataApi),
   };
 
   const config = machines.find((item) => item.id === active) ?? delta;
-  const machine = connections[active];
+  const machine = active === "mikron" ? null : connections[active];
 
-  const linkLabel = machine.isConnected
+  const linkLabel = !machine
+    ? "StateMonitor"
+    : machine.isConnected
     ? "Macchina collegata"
     : machine.reconnecting
       ? "Riconnessione..."
       : "Macchina scollegata";
-  const linkDot = machine.isConnected
+  const linkDot = !machine
+    ? "bg-slate-400"
+    : machine.isConnected
     ? "bg-brand-500 animate-pulse"
     : machine.reconnecting
       ? "bg-amber-400 animate-pulse"
@@ -57,7 +64,7 @@ export function App() {
         }`}
       >
         <Icon size={18} /> {label}
-        {tabId === "jobs" && excess[id] > 0 && (
+        {id !== "mikron" && tabId === "jobs" && excess[id] > 0 && (
           <span
             title="Lavorazioni con produzione oltre il target"
             className="ml-auto min-w-5 h-5 px-1.5 rounded-full bg-yellow-400 text-slate-900 text-[11px] font-extrabold flex items-center justify-center animate-pulse"
@@ -77,10 +84,16 @@ export function App() {
         </div>
 
         <nav className="px-4 pt-6 flex flex-col gap-1.5">
-          <p className="px-3 pb-2 text-xs font-extrabold leading-snug tracking-wide text-white uppercase">
-            {delta.label}
-          </p>
-          {tabButtons("delta")}
+          <button
+            type="button"
+            aria-expanded={deltaOpen}
+            onClick={() => setDeltaOpen((open) => !open)}
+            className="px-3 pb-1 flex items-start justify-between gap-2 text-left text-xs font-extrabold leading-snug tracking-wide text-white uppercase cursor-pointer"
+          >
+            <span>{delta.label}</span>
+            <span className="mt-0.5 shrink-0">{deltaOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
+          </button>
+          {deltaOpen && tabButtons("delta")}
 
           <button
             type="button"
@@ -91,6 +104,16 @@ export function App() {
             <span className="mt-0.5 shrink-0">{qgrindOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
           </button>
           {qgrindOpen && tabButtons("qgrind")}
+          <button
+            type="button"
+            aria-expanded={mikronOpen}
+            onClick={() => setMikronOpen((open) => !open)}
+            className="mt-4 px-3 pb-1 flex items-start justify-between gap-2 text-left text-xs font-extrabold leading-snug tracking-wide text-white uppercase cursor-pointer"
+          >
+            <span>{mikron.label}</span>
+            <span className="mt-0.5 shrink-0">{mikronOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
+          </button>
+          {mikronOpen && tabButtons("mikron")}
         </nav>
 
         <div className="mt-auto m-4 p-4 rounded-lg bg-sidebar-soft border border-white/10">
@@ -99,13 +122,15 @@ export function App() {
             {linkLabel}
           </div>
           <p className="mt-1.5 text-xs font-mono text-white/60 truncate">
-            {machine.ipAddress}:{machine.portNumber}
+            {machine ? `${machine.ipAddress}:${machine.portNumber}` : "PostgreSQL / StateMonitor"}
           </p>
         </div>
       </aside>
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <MachineWorkspace key={active} config={config} tab={tab} machine={machine} />
+        {machine
+          ? <MachineWorkspace key={active} config={config} tab={tab} machine={machine} />
+          : <StateMonitorWorkspace machineName={config.label} tab={tab} />}
 
         <footer className="border-t border-line bg-white px-4 py-1.5 text-center text-[11px] text-muted">
           Copyright © 2026 OCIMA. All rights reserved.

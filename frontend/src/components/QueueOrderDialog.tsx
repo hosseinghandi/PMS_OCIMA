@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronsUp, ChevronUp, GripVertical, Undo2, X } from "lucide-react";
 
@@ -58,8 +58,7 @@ export function QueueOrderDialog({
     if (dirty && !window.confirm("Scartare le modifiche all'ordine?")) return;
     onClose();
   };
-  const closeRef = useRef(requestClose);
-  closeRef.current = requestClose;
+  const closeOnEscape = useEffectEvent(requestClose);
 
   // Modal behaviour: lock page scroll, trap focus, close on Escape, restore focus on exit.
   useEffect(() => {
@@ -70,7 +69,7 @@ export function QueueOrderDialog({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        closeRef.current();
+        closeOnEscape();
         return;
       }
       if (event.key !== "Tab" || !panelRef.current) return;

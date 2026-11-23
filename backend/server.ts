@@ -8,6 +8,7 @@ import { ConnectionManager } from "./connection-manager.js";
 import { BackupManager, DataStore } from "./data-store.js";
 import { OPCUAMachineService } from "./machine-service.js";
 import { QgrindManager } from "./qgrind-service.js";
+import { StateMonitorService, newExternalId } from "./statemonitor-service.js";
 
 const contentTypes: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
@@ -153,6 +154,7 @@ export async function startServer(options: StartServerOptions = {}) {
   const qgrindStore = new DataStore(layout.qgrindDirectory, backup, "qgrind", "qgrind");
   const qgrindMachine = new QgrindManager(qgrindStore);
   qgrindMachine.start();
+  const stateMonitor = new StateMonitorService();
   const server = http.createServer(async (request, response) => {
     let url: URL;
     try {
@@ -190,7 +192,7 @@ export async function startServer(options: StartServerOptions = {}) {
     // or from another computer on the network.
     if (
       request.method !== "POST" ||
-      !/^\/api\/(machine|data|qgrind|qgrind-data)\//.test(pathname)
+      !/^\/api\/(machine|data|qgrind|qgrind-data|statemonitor)\//.test(pathname)
     ) {
       sendJson(response, 404, { message: "Endpoint not found." });
       return;
@@ -203,6 +205,47 @@ export async function startServer(options: StartServerOptions = {}) {
         return;
       }
       const input = body as Record<string, unknown>;
+      if (pathname.startsWith("/api/statemonitor/")) {
+        const address = request.socket.remoteAddress;
+        if (address !== "127.0.0.1" && address !== "::1" && address !== "::ffff:127.0.0.1") {
+          sendJson(response, 403, { success: false, message: "StateMonitor è accessibile solo dal computer locale." });
+          return;
+        }
+        if (!/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] ?? "")) {
+          sendJson(response, 415, { success: false, message: "Richiesta JSON richiesta." });
+          return;
+        }
+        let result;
+        switch (pathname) {
+          case "/api/statemonitor/machines":
+            result = {
+              success: true,
+              machines: await stateMonitor.machines(),
+              importIssue: await stateMonitor.importIssue(),
+            };
+            break;
+          case "/api/statemonitor/read":
+            result = { success: true, ...await stateMonitor.read(input.machineId, input.mappingMode) };
+            break;
+          case "/api/statemonitor/workspace":
+            result = { success: true, ...await stateMonitor.workspace() };
+            break;
+          case "/api/statemonitor/new-id":
+            result = { success: true, externalId: newExternalId() };
+            break;
+          case "/api/statemonitor/submit":
+            result = { success: true, ...await stateMonitor.submit(input) };
+            break;
+          case "/api/statemonitor/submit-workspace":
+            result = { success: true, ...await stateMonitor.submitWorkspace(input) };
+            break;
+          default:
+            sendJson(response, 404, { message: "Endpoint not found." });
+            return;
+        }
+        sendJson(response, 200, result);
+        return;
+      }
       let result;
       const isQgrind = pathname.startsWith("/api/qgrind");
       const machine = isQgrind ? qgrindMachine : deltaMachine;
@@ -351,6 +394,7 @@ export async function startServer(options: StartServerOptions = {}) {
       qgrindStore.close();
       await deltaMachine.stop();
       deltaStore.close();
+      await stateMonitor.close();
     },
   };
 }
