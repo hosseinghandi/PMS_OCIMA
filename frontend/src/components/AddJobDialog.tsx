@@ -20,10 +20,12 @@ export function AddJobDialog({
   onClose,
   onSubmit,
   stateMonitor = false,
+  allowLegacyRetry = false,
 }: {
   onClose: () => void;
   onSubmit: (values: AddJobValues) => Promise<{ success: boolean; message?: string }>;
   stateMonitor?: boolean;
+  allowLegacyRetry?: boolean;
 }) {
   const [numeroOrdine, setNumeroOrdine] = useState("");
   const [Lavorazione, setLavorazione] = useState("");
@@ -86,8 +88,8 @@ export function AddJobDialog({
     const qty = quantita.trim();
     if (!name) return setError("Inserisci il nome della Lavorazione.");
     if (qty && !/^[1-9]\d*$/.test(qty)) return setError("La quantità deve essere un numero intero maggiore di zero.");
-    if (stateMonitor && (!workstep.trim() || !/^\d+$/.test(batch) || !/^[1-9]\d*$/.test(qty) || (batchQuantity && !/^[1-9]\d*$/.test(batchQuantity)))) {
-      return setError("Inserisci fase, lotto e quantità valide.");
+    if (stateMonitor && ((!allowLegacyRetry && !itemName.trim()) || !workstep.trim() || !/^\d+$/.test(batch) || !/^[1-9]\d*$/.test(qty) || (batchQuantity && !/^[1-9]\d*$/.test(batchQuantity)))) {
+      return setError("Inserisci commessa, fase, lotto e quantità valide.");
     }
     busyRef.current = true;
     setBusy(true);
@@ -126,7 +128,7 @@ export function AddJobDialog({
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 id={titleId} className="text-base font-bold">Aggiungi Lavorazione</h3>
-            <p className="text-xs text-muted mt-1">{stateMonitor ? "Lavorazione, fase, lotto e quantità produzione sono obbligatori. L'esito sarà mostrato nelle Lavorazioni." : "I dati vengono inviati alla macchina e la Lavorazione entra in coda."}</p>
+            <p className="text-xs text-muted mt-1">{stateMonitor ? "Commessa, Lavorazione, fase, lotto e quantità sono obbligatori." : "La Lavorazione entra in coda."}</p>
           </div>
           <button type="button" aria-label="Chiudi" onClick={requestClose} disabled={busy} className="p-1.5 rounded-md text-muted hover:bg-canvas cursor-pointer">
             <X size={16} />
@@ -149,7 +151,7 @@ export function AddJobDialog({
           <label className={labelClass}>Lotto<input value={batch} onChange={(e) => setBatch(e.target.value)} inputMode="numeric" disabled={busy} className={`${input} mt-1`} /></label>
           <label className={labelClass}>Quantità lotto (opzionale)<input value={batchQuantity} onChange={(e) => setBatchQuantity(e.target.value)} inputMode="numeric" disabled={busy} className={`${input} mt-1`} /></label>
           <p className="text-xs text-muted">Se omessa, la quantità lotto sarà uguale al numero lotto.</p>
-          <label className={labelClass}>Nome pezzo (opzionale)<input value={itemName} onChange={(e) => setItemName(e.target.value)} maxLength={250} disabled={busy} className={`${input} mt-1`} /></label>
+          <label className={labelClass}>Commessa<input value={itemName} onChange={(e) => setItemName(e.target.value)} maxLength={250} required={!allowLegacyRetry} disabled={busy} className={`${input} mt-1`} /></label>
           <StateMonitorAdvancedFields value={advanced} onChange={setAdvanced} disabled={busy} />
         </>}
         {error && <p role="alert" className="text-xs text-red-700">{error}</p>}

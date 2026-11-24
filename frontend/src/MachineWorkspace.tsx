@@ -5,7 +5,6 @@ import { ConnectionPanel } from "./components/ConnectionPanel";
 import { ErrorBanner } from "./components/ErrorBanner";
 import { MachineStatusPanel } from "./components/MachineStatusPanel";
 import { MesWritePanel } from "./components/MesWritePanel";
-import { AnalysisPanel } from "./components/AnalysisPanel";
 import { JobsPanel } from "./components/JobsPanel";
 
 type Props = {
@@ -35,7 +34,7 @@ function ControlTab({ config, machine }: Omit<Props, "tab">) {
       setQuantita("");
     }
     setWriteStatus(
-      result.success ? "Parametri inviati con successo!" : result.message || "Invio parametri fallito.",
+      result.success ? result.message || "Parametri inviati con successo!" : result.message || "Invio parametri fallito.",
     );
   };
 
@@ -60,6 +59,7 @@ function ControlTab({ config, machine }: Omit<Props, "tab">) {
         onQuantitaChange={setQuantita}
         onSubmit={handleWriteSubmit}
         channel={config.writeChannel}
+        queueMode={config.id === "delta"}
       />
     </div>
   );
@@ -67,7 +67,7 @@ function ControlTab({ config, machine }: Omit<Props, "tab">) {
 
 /** Header and content of one machine: identical for every machine, only the config differs. */
 export function MachineWorkspace({ config, tab, machine }: Props) {
-  const { isConnected, reconnecting, backendOffline, statusError, error, unassignedRunning } = machine;
+  const { isConnected, reconnecting, backendOffline, statusError, error, unassignedRunning, syncError } = machine;
 
   const bannerMessage = backendOffline
     ? "Servizio locale non raggiungibile. Avvia il backend (npm run backend) e riprova."
@@ -105,6 +105,7 @@ export function MachineWorkspace({ config, tab, machine }: Props) {
               tone={!backendOffline && !error && reconnecting ? "warning" : "error"}
             />
           )}
+          {syncError && <ErrorBanner message={`Sincronizzazione display PLC fallita: ${syncError} Nuovo tentativo in corso.`} />}
           {unassignedRunning && (
             <ErrorBanner
               message="La macchina è in RUN senza una Lavorazione assegnata. I dati sono registrati come Senza Lavorazione e possono essere rinominati."
@@ -125,8 +126,6 @@ export function MachineWorkspace({ config, tab, machine }: Props) {
                 onAdd: machine.writeJobData,
               }}
             />
-          ) : tab === "analysis" ? (
-            <AnalysisPanel dataApi={config.dataApi} machineName={config.label} />
           ) : (
             <ControlTab config={config} machine={machine} />
           )}

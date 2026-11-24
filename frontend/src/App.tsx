@@ -1,15 +1,15 @@
 import { useState } from "react";
-import { BarChart3, ChevronDown, ChevronRight, ClipboardList, Gauge } from "lucide-react";
+import { ChevronDown, ChevronRight, ClipboardList, Gauge, Layers } from "lucide-react";
 import { useMachine } from "./hooks/useMachine";
 import { useExcessCount } from "./hooks/useJobs";
-import { machines, type MachineId, type Tab } from "./machines";
+import { machines, type JobTarget, type MachineId, type Tab } from "./machines";
 import { MachineWorkspace } from "./MachineWorkspace";
 import { StateMonitorWorkspace } from "./components/StateMonitorWorkspace";
+import { OverallWorkspace } from "./components/OverallWorkspace";
 
 const tabs = [
   { id: "control", label: "Controllo", icon: Gauge },
   { id: "jobs", label: "Lavorazioni", icon: ClipboardList },
-  { id: "analysis", label: "Analisi", icon: BarChart3 },
 ] as const;
 
 const [delta, qgrind, mikron] = machines;
@@ -22,6 +22,9 @@ export function App() {
   };
   const [active, setActive] = useState<MachineId>("delta");
   const [tab, setTab] = useState<Tab>("control");
+  const [overall, setOverall] = useState(false);
+  const [overallMachine, setOverallMachine] = useState<MachineId | null>(null);
+  const [overallJob, setOverallJob] = useState<JobTarget | null>(null);
   const [deltaOpen, setDeltaOpen] = useState(true);
   const [qgrindOpen, setQgrindOpen] = useState(false);
   const [mikronOpen, setMikronOpen] = useState(false);
@@ -56,9 +59,10 @@ export function App() {
         onClick={() => {
           setActive(id);
           setTab(tabId);
+          setOverall(false);
         }}
         className={`flex items-center gap-3 px-3.5 py-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
-          active === id && tab === tabId
+          !overall && active === id && tab === tabId
             ? "bg-brand-500 text-white"
             : "text-white/70 hover:bg-sidebar-soft hover:text-white"
         }`}
@@ -77,13 +81,16 @@ export function App() {
 
   return (
     <div className="flex min-h-screen bg-canvas text-ink">
-      <aside className="w-60 shrink-0 bg-sidebar text-white flex flex-col sticky top-0 h-screen overflow-y-auto">
+      <aside className="w-68 shrink-0 bg-sidebar text-white flex flex-col sticky top-0 h-screen overflow-y-auto">
         <div className="px-8 pt-6 pb-5 border-b border-white/10">
           <img src="/ocima-logo.png" alt="OCIMA" 
           className="w-full h-full object-contain" />
         </div>
 
         <nav className="px-4 pt-6 flex flex-col gap-1.5">
+          <button type="button" onClick={() => { setOverall(true); setOverallMachine(null); setOverallJob(null); }} className={`flex items-center gap-3 px-3.5 py-3 mb-4 rounded-lg text-sm font-semibold transition cursor-pointer ${overall ? "bg-brand-500 text-white" : "text-white/70 hover:bg-sidebar-soft hover:text-white"}`}>
+            <Layers size={18} /> Overall
+          </button>
           <button
             type="button"
             aria-expanded={deltaOpen}
@@ -116,7 +123,7 @@ export function App() {
           {mikronOpen && tabButtons("mikron")}
         </nav>
 
-        <div className="mt-auto m-4 p-4 rounded-lg bg-sidebar-soft border border-white/10">
+        {!overall && <div className="mt-auto m-4 p-4 rounded-lg bg-sidebar-soft border border-white/10">
           <div className="flex items-center gap-2 text-xs font-semibold">
             <span className={`w-2 h-2 rounded-full shrink-0 ${linkDot}`} />
             {linkLabel}
@@ -124,11 +131,11 @@ export function App() {
           <p className="mt-1.5 text-xs font-mono text-white/60 truncate">
             {machine ? `${machine.ipAddress}:${machine.portNumber}` : "PostgreSQL / StateMonitor"}
           </p>
-        </div>
+        </div>}
       </aside>
 
       <div className="flex-1 min-w-0 flex flex-col">
-        {machine
+        {overall ? <OverallWorkspace selectedMachine={overallMachine} onSelectMachine={setOverallMachine} selectedJob={overallJob} onSelectJob={setOverallJob} /> : machine
           ? <MachineWorkspace key={active} config={config} tab={tab} machine={machine} />
           : <StateMonitorWorkspace machineName={config.label} tab={tab} />}
 

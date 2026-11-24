@@ -1,3 +1,5 @@
+import { formatDuration } from "./duration";
+
 export type SMValue = string | number | boolean | null;
 export type SMRow = Record<string, SMValue>;
 export type SMSnapshot = {
@@ -10,6 +12,7 @@ export type SMSnapshot = {
   programs: SMRow[];
   errors: { source: string; message: string }[];
   importIssue: string | null;
+  localCommissions?: Record<string, string>;
 };
 
 export type SMJob = {
@@ -36,6 +39,7 @@ export type SMStateSegment = {
   state: "run" | "stop" | "unknown";
   job: string;
   jobKey: string | null;
+  jobState: string | null;
   code: number;
 };
 
@@ -55,6 +59,8 @@ export type SMJobEvent = {
 export const showSM = (value: SMValue | undefined) =>
   value === null || value === undefined || value === "" ? "—" : String(value);
 
+export const formatSMDuration = formatDuration;
+
 export function smTime(value: SMValue | undefined): number | null {
   if (typeof value !== "string" && typeof value !== "number") return null;
   const parsed = new Date(value).getTime();
@@ -62,7 +68,7 @@ export function smTime(value: SMValue | undefined): number | null {
 }
 
 function identity(row: SMRow): string | null {
-  if (row.number == null || row.workstep == null || row.batch == null) return null;
+  if (row.number == null || !String(row.number).trim() || row.workstep == null || row.batch == null) return null;
   return JSON.stringify([String(row.number), String(row.workstep), String(row.batch)]);
 }
 
@@ -96,11 +102,59 @@ export function buildSMJobEvents(snapshot: SMSnapshot): SMJobEvent[] {
   for (const row of snapshot.jobs) add(row, false);
   events.sort((a, b) => a.time - b.time);
   const lastState = new Map<string, string>();
-  return events.filter((event) => {
-    if (lastState.get(event.key) === event.state) return false;
-    lastState.set(event.key, event.state);
-    return true;
-  });
+  const transitions: SMJobEvent[] = [];
+  for (let i = 0; i < events.length;) {
+    const time = events[i].time;
+    const changes = new Map<string, SMJobEvent[]>();
+    while (i < events.length && events[i].time === time) {
+      const event = events[i++];
+      const list = changes.get(event.key) ?? [];
+      if (!list.some((item) => item.state === event.state)) list.push(event);
+      changes.set(event.key, list);
+    }
+    for (const [key, list] of changes) {
+      if (list.length > 1) {
+        transitions.push(...list);
+        lastState.delete(key);
+      } else if (lastState.get(key) !== list[0].state) {
+        transitions.push(list[0]);
+        lastState.set(key, list[0].state);
+      }
+    }
+  }
+  return transitions;
+}
+
+export type SMJobDurations = { started: number; preparation: number; production: number; total: number };
+
+export function jobStateDurations(snapshot: SMSnapshot, events: SMJobEvent[], period?: { from: number; to: number }): Map<string, SMJobDurations> {
+  const times = new Map<string, SMJobDurations>();
+  if (snapshot.errors.some((error) => error.source === "jobs" || error.source === "history")) return times;
+  const byJob = new Map<string, SMJobEvent[]>();
+  for (const event of events) {
+    const list = byJob.get(event.key) ?? [];
+    list.push(event);
+    byJob.set(event.key, list);
+  }
+  for (const [key, list] of byJob) {
+    const ordered = [...list].sort((a, b) => a.time - b.time);
+    for (let i = 0; i < ordered.length;) {
+      const time = ordered[i].time;
+      const states = new Set<string>();
+      while (i < ordered.length && ordered[i].time === time) states.add(ordered[i++].state);
+      if (states.size !== 1 || i >= ordered.length) continue;
+      const state = states.values().next().value;
+      const field = state === "STARTED" ? "started" : state === "MOUNT" ? "preparation" : state === "IN_PROGRESS" ? "production" : null;
+      if (!field) continue;
+      const elapsed = Math.max(0, Math.min(ordered[i].time, period?.to ?? Infinity) - Math.max(time, period?.from ?? -Infinity));
+      if (!elapsed) continue;
+      const totals = times.get(key) ?? { started: 0, preparation: 0, production: 0, total: 0 };
+      totals[field] += elapsed;
+      totals.total += elapsed;
+      times.set(key, totals);
+    }
+  }
+  return times;
 }
 
 export function buildSMJobs(snapshot: SMSnapshot, events = buildSMJobEvents(snapshot)): SMJob[] {
@@ -172,6 +226,9 @@ export function buildSMJobs(snapshot: SMSnapshot, events = buildSMJobEvents(snap
     if (job.target === null) job.target = row.target_quantity ?? null;
     if (!job.itemName && row.item_name != null) job.itemName = String(row.item_name);
   }
+  for (const job of jobs.values()) {
+    if (!job.itemName && snapshot.localCommissions?.[job.key]) job.itemName = snapshot.localCommissions[job.key];
+  }
   return [...jobs.values()].sort((a, b) => (b.timestamp ?? b.importTimestamp ?? 0) - (a.timestamp ?? a.importTimestamp ?? 0));
 }
 
@@ -196,7 +253,7 @@ export function smSegments(snapshot: SMSnapshot, jobs: SMJob[], jobEvents = buil
   }
   for (const event of jobEvents) events.push({ time: event.time, kind: "job", state: event.state, key: event.key });
   events.sort((a, b) => a.time - b.time);
-  const active = new Set<string>();
+  const active = new Map<string, string>();
   const uncertain = new Set<string>();
   const labels = new Map(jobs.map((job) => [job.key, jobLabel(job)]));
   const segments: SMStateSegment[] = [];
@@ -221,20 +278,21 @@ export function smSegments(snapshot: SMSnapshot, jobs: SMJob[], jobEvents = buil
       active.delete(key);
       uncertain.delete(key);
       const state = states.size === 1 ? states.values().next().value : undefined;
-      if (state && activeStates.has(state)) active.add(key);
+      if (state && activeStates.has(state)) active.set(key, state);
       else if (!state || !inactiveStates.has(state)) uncertain.add(key);
       jobEvidence = true;
     }
     const next = events[i]?.time;
     if (!machineState || next === undefined || next <= time) continue;
-    const jobKey = !truncated && jobEvidence && uncertain.size === 0 && active.size === 1 ? active.values().next().value ?? null : null;
+    const jobKey = !truncated && jobEvidence && uncertain.size === 0 && active.size === 1 ? active.keys().next().value ?? null : null;
+    const jobState = jobKey ? active.get(jobKey) ?? null : null;
     const job = truncated || !jobEvidence || uncertain.size > 0 || active.size > 1
       ? "Associazione non verificabile" : jobKey ? labels.get(jobKey) ?? "Associazione non verificabile" : "";
     const state = machineState === "PRODUCTIVE" || machineState === "PRODUCTIVE_MIN"
       ? "run" : machineState === "IDLE" ? "stop" : "unknown";
     const last = segments[segments.length - 1];
-    if (last && last.to === time && last.state === state && last.jobKey === jobKey && last.job === job) last.to = next;
-    else segments.push({ from: time, to: next, state, job, jobKey, code: 0 });
+    if (last && last.to === time && last.state === state && last.jobKey === jobKey && last.job === job && last.jobState === jobState) last.to = next;
+    else segments.push({ from: time, to: next, state, job, jobKey, jobState, code: 0 });
   }
   return segments;
 }

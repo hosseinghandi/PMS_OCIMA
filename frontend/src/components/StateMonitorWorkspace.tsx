@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Activity, ArrowLeft, BarChart3, ClipboardList, FileDown, Plus } from "lucide-react";
+import { Activity, ArrowLeft, BarChart3, ChevronDown, ChevronUp, ClipboardList, Database, FileDown, Plus } from "lucide-react";
 import { tabTitles, type Tab } from "../machines";
-import { activeSMJob, buildSMJobEvents, buildSMJobs, jobLabel, showSM, smSegments, smTime, type SMJob, type SMJobEvent, type SMSnapshot, type SMStateSegment } from "../lib/stateMonitor";
+import { activeSMJob, buildSMJobEvents, buildSMJobs, formatSMDuration, jobLabel, jobStateDurations, showSM, smSegments, smTime, type SMJob, type SMJobDurations, type SMJobEvent, type SMSnapshot } from "../lib/stateMonitor";
 import { downloadPdf } from "../lib/pdf";
 import { AddJobDialog, type AddJobValues } from "./AddJobDialog";
 import { ErrorBanner } from "./ErrorBanner";
-import { MachineStateChart } from "./HistoryChart";
+import { PieChart } from "./PieChart";
+import { AnalysisPeriodFilter } from "./AnalysisPeriodFilter";
+import { AnalysisJobsList } from "./AnalysisJobsList";
+import type { TimeSelection } from "../hooks/useTimeline";
+import { attributedStateMonitorSegments, stateColors, stateMonitorAnalysisRows, stateMonitorDurations, statePieSlices } from "../lib/machineStatePie";
 import { MesWritePanel } from "./MesWritePanel";
 import { StatusRow } from "./StatusRow";
 import type { StateMonitorAdvanced } from "./StateMonitorAdvancedFields";
@@ -25,16 +29,14 @@ const card = "bg-white border border-line rounded-xl p-4 shadow-sm";
 const emptyAdvanced: StateMonitorAdvanced = { priority: "", plannedStart: "", latestEnd: "", description: "" };
 const pendingIdKey = "pms-statemonitor-pending-id";
 const date = (value: number | null) => value === null ? "—" : new Date(value).toLocaleString("it-IT");
-const duration = (ms: number) => {
-  const seconds = Math.round(ms / 1000);
-  return `${Math.floor(seconds / 3600)} h ${String(Math.floor(seconds / 60) % 60).padStart(2, "0")} min ${String(seconds % 60).padStart(2, "0")} s`;
-};
+const duration = formatSMDuration;
+const observedDuration = (value: number | undefined) => value !== undefined && value > 0 ? duration(value) : "—";
 const importText = (job: SMJob) => job.importTimestamp === null ? "—"
   : job.importStatus === true ? "Accettata" : job.importStatus === false ? "Rifiutata" : "In attesa";
 const stateText = (state: string) => ({
   CREATED: "Creata", ASSIGNED: "Assegnata", STARTED: "Avviata", MOUNT: "Preparazione",
   IN_PROGRESS: "Produzione", STOPPED: "Interrotta", FINISHED: "Finita", RETURNED: "Restituita", EDIT: "In modifica",
-} as Record<string, string>)[state] ?? (state || "Non disponibile");
+} as Record<string, string>)[state] ?? (state || "Stato non segnalato");
 
 function JobState({ state }: { state: string }) {
   const color = ({
@@ -46,26 +48,16 @@ function JobState({ state }: { state: string }) {
   </span>;
 }
 
-function runTimes(segments: SMStateSegment[]): Map<string, number> {
-  const times = new Map<string, number>();
-  for (const segment of segments) {
-    if (segment.jobKey) times.set(segment.jobKey, (times.get(segment.jobKey) ?? 0) + (segment.state === "run" ? segment.to - segment.from : 0));
-  }
-  return times;
+function formatRunTime(times: Map<string, SMJobDurations>, key: string): string {
+  return observedDuration(times.get(key)?.production);
 }
 
-function formatRunTime(times: Map<string, number>, key: string): string {
-  const value = times.get(key);
-  return value === undefined ? "—" : duration(value);
-}
-
-async function report(machineName: string, jobs: SMJob[], segments: SMStateSegment[], jobEvents: SMJobEvent[]) {
-  const times = runTimes(segments);
+async function report(machineName: string, jobs: SMJob[], times: Map<string, SMJobDurations>, jobEvents: SMJobEvent[]) {
   await downloadPdf({
     machineName,
     filename: `statemonitor-${new Date().toISOString().slice(0, 10)}.pdf`,
     title: jobs.length === 1 ? `Lavorazione ${jobs[0].number}` : "Analisi Lavorazioni",
-    subtitle: "Dati riportati da StateMonitor; quantità più recenti e tempi limitati alle registrazioni disponibili.",
+    subtitle: "Dati riportati da StateMonitor; RUN indica gli intervalli IN_PROGRESS conclusi disponibili.",
     summary: [{ label: "Lavorazioni", value: String(jobs.length) }],
     columns: ["Lavorazione", "Fase", "Lotto", "Stato", "Buoni", "Richiesti", "RUN documentato"],
     sections: [{
@@ -84,15 +76,19 @@ async function report(machineName: string, jobs: SMJob[], segments: SMStateSegme
   });
 }
 
-export function StateMonitorWorkspace({ machineName, tab }: { machineName: string; tab: Tab }) {
+export function StateMonitorWorkspace({ machineName, tab, embedded = false, initialSelected = null, onBack, onOpenJob }: {
+  machineName: string; tab: Tab; embedded?: boolean; initialSelected?: string | null;
+  onBack?: () => void; onOpenJob?: (jobId: string) => void;
+}) {
   const [snapshot, setSnapshot] = useState<SMSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<{ text: string } | null>(null);
+  const [analysisExpanded, setAnalysisExpanded] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [selected, setSelected] = useState<string | null>(initialSelected);
+  const [chartOpen, setChartOpen] = useState(false);
+  const [selection, setSelection] = useState<TimeSelection>({ from: null, to: null });
   const [refreshKey, setRefreshKey] = useState(0);
   const [number, setNumber] = useState("");
   const [quantity, setQuantity] = useState("");
@@ -126,10 +122,22 @@ export function StateMonitorWorkspace({ machineName, tab }: { machineName: strin
     return () => { cancelled = true; clearTimeout(timer); };
   }, [refreshKey]);
 
+  useEffect(() => {
+    if (!successMessage) return;
+    const timer = setTimeout(() => setSuccessMessage(null), 5000);
+    return () => clearTimeout(timer);
+  }, [successMessage]);
+
   const jobEvents = useMemo(() => snapshot ? buildSMJobEvents(snapshot) : [], [snapshot]);
   const jobs = useMemo(() => snapshot ? buildSMJobs(snapshot, jobEvents) : [], [snapshot, jobEvents]);
   const segments = useMemo(() => snapshot ? smSegments(snapshot, jobs, jobEvents) : [], [snapshot, jobs, jobEvents]);
-  const times = useMemo(() => runTimes(segments), [segments]);
+  const attributedSegments = useMemo(() => attributedStateMonitorSegments(segments), [segments]);
+  const analysisSegments = useMemo(() => attributedSegments
+    .filter((segment) => segment.from < (selection.to ?? Infinity) && segment.to > (selection.from ?? -Infinity))
+    .map((segment) => ({ ...segment, from: Math.max(segment.from, selection.from ?? -Infinity), to: Math.min(segment.to, selection.to ?? Infinity) })), [attributedSegments, selection]);
+  const stateTotals = useMemo(() => stateMonitorDurations(analysisSegments), [analysisSegments]);
+  const analysisRows = useMemo(() => stateMonitorAnalysisRows(jobs, analysisSegments), [jobs, analysisSegments]);
+  const times = useMemo(() => snapshot ? jobStateDurations(snapshot, jobEvents) : new Map<string, SMJobDurations>(), [snapshot, jobEvents]);
   const runTime = (item: SMJob) => formatRunTime(times, item.key);
   const job = jobs.find((item) => item.key === selected);
   const incompleteJobs = !snapshot || snapshot.jobs.length === 5000 || snapshot.history.length === 5000 || snapshot.errors.some((item) => item.source === "jobs" || item.source === "history");
@@ -167,8 +175,8 @@ export function StateMonitorWorkspace({ machineName, tab }: { machineName: strin
     if (!values.Lavorazione.trim() || values.Lavorazione.trim().length > 50 ||
         !values.workstep?.trim() || values.workstep.trim().length > 50 ||
         !values.batch || !/^\d{1,19}$/.test(values.batch) || BigInt(values.batch) > 9223372036854775807n ||
-        !positive(values.quantita) || (values.itemName?.trim().length ?? 0) > 250) {
-      return { success: false, message: "Inserisci Lavorazione e fase (massimo 50 caratteri), lotto e quantità produzione valida." };
+        !positive(values.quantita) || (!uncertainSend && !values.itemName?.trim()) || (values.itemName?.trim().length ?? 0) > 250) {
+      return { success: false, message: "Inserisci commessa (massimo 250 caratteri), Lavorazione e fase (massimo 50 caratteri), lotto e quantità produzione valida." };
     }
     if (values.batchQuantity ? !positive(values.batchQuantity) : !positive(String(BigInt(values.batch)))) {
       return { success: false, message: "Inserisci una quantità lotto intera positiva (massimo 2147483647). Se omessa, il numero lotto deve rientrare nello stesso intervallo." };
@@ -194,7 +202,7 @@ export function StateMonitorWorkspace({ machineName, tab }: { machineName: strin
       localStorage.removeItem(pendingIdKey);
       externalId.current = null;
       setUncertainSend(false);
-      setMessage("Lavorazione inviata al database. L'esito di StateMonitor è visibile nelle Lavorazioni: l'inserimento non è ancora una conferma.");
+      setSuccessMessage({ text: "Lavorazione inviata al database. L'esito di StateMonitor è visibile nelle Lavorazioni." });
       setRefreshKey((key) => key + 1);
       return { success: true };
     } catch (err) {
@@ -204,7 +212,7 @@ export function StateMonitorWorkspace({ machineName, tab }: { machineName: strin
   };
 
   const exportReport = async (items: SMJob[]) => {
-    try { await report(machineName, items, segments, jobEvents); }
+    try { await report(machineName, items, times, jobEvents); }
     catch (err) { setError(err instanceof Error ? err.message : "Creazione PDF fallita."); }
   };
   const submitControl = async (event: FormEvent<HTMLFormElement>) => {
@@ -225,44 +233,44 @@ export function StateMonitorWorkspace({ machineName, tab }: { machineName: strin
     }
   };
   const exportPeriod = async () => {
-    const start = from ? new Date(from).getTime() : segments[0]?.from;
-    const end = to ? new Date(to).getTime() + 59999 : segments[segments.length - 1]?.to;
+    const start = selection.from ?? attributedSegments[0]?.from;
+    const end = selection.to ?? attributedSegments[attributedSegments.length - 1]?.to;
     if (start === undefined || end === undefined || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-      setMessage("Seleziona un intervallo valido con dati disponibili.");
-      return;
+      throw new Error("Seleziona un intervallo valido con dati disponibili.");
     }
-    const clipped = segments.filter((segment) => segment.from < end && segment.to > start)
-      .map((segment) => ({ ...segment, from: Math.max(segment.from, start), to: Math.min(segment.to, end) }));
-    const keys = new Set(clipped.map((segment) => segment.jobKey));
+    const keys = new Set(analysisSegments.map((segment) => segment.jobKey));
     const items = jobs.filter((item) => keys.has(item.key));
-    if (!items.length) { setMessage("Nessuna Lavorazione attribuibile nel periodo selezionato."); return; }
-    try { await report(machineName, items, clipped, jobEvents.filter((event) => event.time >= start && event.time <= end)); }
-    catch (err) { setError(err instanceof Error ? err.message : "Creazione PDF fallita."); }
+    if (!items.length) throw new Error("Nessuna Lavorazione attribuibile nel periodo selezionato.");
+    if (!snapshot) throw new Error("Dati StateMonitor non disponibili.");
+    await report(machineName, items, jobStateDurations(snapshot, jobEvents, { from: start, to: end }), jobEvents.filter((event) => event.time >= start && event.time < end));
   };
+
+  const Container = embedded ? "div" : "main";
 
   return (
     <>
-      <header className="bg-white border-b border-line px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+      {!embedded && <header className="bg-white border-b border-line px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
         <div><h1 className="text-base font-bold">{tabTitles[tab]}</h1><p className="text-[11px] text-muted">{machineName} · StateMonitor</p></div>
         <span className="text-xs font-semibold text-muted">{snapshot ? "DATABASE COLLEGATO" : "DATABASE NON DISPONIBILE"}</span>
-      </header>
-      <main className="flex-1 p-4"><div className="max-w-6xl mx-auto flex flex-col gap-4">
+      </header>}
+      <Container className={embedded ? "" : "flex-1 p-4"}><div className={embedded ? "flex flex-col gap-4" : "max-w-6xl mx-auto flex flex-col gap-4"}>
         {error && <ErrorBanner message={error} />}
         {snapshot?.errors.map((item) => <ErrorBanner key={item.source} message={`Lettura ${item.source}: ${item.message}`} />)}
         {snapshot?.importIssue && <ErrorBanner message={snapshot.importIssue} />}
         {stateAvailable && productive && active === null && <ErrorBanner tone="warning" message="StateMonitor segnala la macchina produttiva senza una Lavorazione attiva." />}
         {stateAvailable && productive && active === undefined && <ErrorBanner tone="warning" message="Macchina produttiva: la Lavorazione attiva non è verificabile nei dati StateMonitor." />}
         {truncated && <ErrorBanner tone="warning" message="Storico limitato alle ultime 5000 registrazioni per tabella; i tempi precedenti non sono inclusi." />}
-        {message && <p role="status" className="text-sm text-brand-700 bg-brand-50 border border-brand-100 rounded-lg p-3">{message}</p>}
+        {successMessage && <p role="status" className="text-sm text-brand-700 bg-brand-50 border border-brand-100 rounded-lg p-3">{successMessage.text}</p>}
         {uncertainSend && <div className="text-xs bg-amber-50 border border-amber-200 rounded-lg p-3">
           Esito dell'ultimo invio potenzialmente incerto. Controlla l'elenco prima di cambiare i dati o iniziare un nuovo invio.
+          Per riprovare un vecchio invio senza commessa, lascia il campo vuoto; una nuova Lavorazione richiede sempre la commessa.
           <button type="button" className="ml-2 underline" onClick={() => {
             if (window.confirm("Hai verificato l'esito in StateMonitor? Un nuovo ID potrebbe creare un duplicato.")) {
               localStorage.removeItem(pendingIdKey); externalId.current = null; setUncertainSend(false);
             }
           }}>Inizia un nuovo invio</button>
         </div>}
-        {addOpen && <AddJobDialog stateMonitor onClose={() => setAddOpen(false)} onSubmit={submit} />}
+        {addOpen && <AddJobDialog stateMonitor allowLegacyRetry={uncertainSend} onClose={() => setAddOpen(false)} onSubmit={submit} />}
 
         {tab === "control" && <>
           <section className={`${card} p-6`}>
@@ -282,7 +290,7 @@ export function StateMonitorWorkspace({ machineName, tab }: { machineName: strin
             numeroOrdine="" onNumeroOrdineChange={() => {}} Lavorazione={number} onLavorazioneChange={setNumber}
             quantita={quantity} onQuantitaChange={setQuantity} writeStatus={null} onSubmit={(event) => void submitControl(event)}
             channel="StateMonitor" busy={busy}
-            stateMonitor={{ workstep, batch, batchQuantity, itemName, advanced, onWorkstepChange: setWorkstep, onBatchChange: setBatch, onBatchQuantityChange: setBatchQuantity, onItemNameChange: setItemName, onAdvancedChange: setAdvanced }} />
+            stateMonitor={{ workstep, batch, batchQuantity, itemName, allowLegacyRetry: uncertainSend, advanced, onWorkstepChange: setWorkstep, onBatchChange: setBatch, onBatchQuantityChange: setBatchQuantity, onItemNameChange: setItemName, onAdvancedChange: setAdvanced }} />
           <section className={`${card} min-w-0`}>
             <h2 className="text-sm font-bold">Stati e messaggi macchina</h2>
             <p className="text-xs text-muted mt-1 mb-3">Registrazioni riportate da StateMonitor; i messaggi non indicano necessariamente allarmi attivi.</p>
@@ -300,35 +308,38 @@ export function StateMonitorWorkspace({ machineName, tab }: { machineName: strin
 
         {tab === "jobs" && (selected !== null ? (
           <section className="flex flex-col gap-4">
-            <button type="button" onClick={() => setSelected(null)} className="self-start flex items-center gap-1.5 text-sm font-semibold text-muted"><ArrowLeft size={16} /> Tutte le Lavorazioni</button>
-            {!job ? <p className="text-sm text-muted">Lavorazione non disponibile.</p> : <>
+            <button type="button" onClick={() => { if (onBack) onBack(); else setSelected(null); setChartOpen(false); }} className="self-start flex items-center gap-1.5 text-sm font-semibold text-muted"><ArrowLeft size={16} /> {onBack ? "Torna all'analisi" : "Tutte le Lavorazioni"}</button>
+            {!job ? <p className="text-sm text-muted">{snapshot ? "Lavorazione non disponibile." : error ? "Dati della Lavorazione non disponibili." : "Caricamento…"}</p> : <>
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="flex flex-wrap items-center gap-3"><h2 className="text-xl font-bold">{job.number}</h2><span className="text-xs"><JobState state={job.state} /></span></div>
-                  <p className="text-sm text-muted mt-0.5">Fase {job.workstep} · Lotto {job.batch}</p>
+                  <p className="text-sm text-muted mt-0.5">{job.itemName ? `Commessa ${job.itemName}` : "Senza com."} · Fase {job.workstep} · Lotto {job.batch}</p>
                 </div>
                 <button type="button" onClick={() => void exportReport([job])} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-brand-700 hover:bg-brand-50 cursor-pointer shadow-xs"><FileDown size={15} /> PDF</button>
               </div>
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="px-4 py-3 rounded-xl border border-brand-500 bg-brand-500 text-white shadow-sm">
-                  <p className="text-[11px] uppercase tracking-wide font-semibold text-white/80">Produzione</p>
-                  <p className="mt-0.5 text-xl font-extrabold font-mono leading-tight">{showSM(job.ok)} / {showSM(job.target)}</p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                <div className="px-3 py-2 rounded-xl border border-brand-500 bg-brand-500 text-white shadow-sm">
+                  <p className="text-[11px] uppercase tracking-wide font-semibold text-white/80">Pezzi</p>
+                  <p className="mt-0.5 text-base font-extrabold font-mono leading-tight">{showSM(job.ok)} / {showSM(job.target)}</p>
                   <p className="text-xs mt-0.5 text-white/80">buoni / richiesti</p>
                 </div>
                 {[
                   ["Esito importazione", importText(job), job.importMessage],
-                  ["Scarti / rilavorazione", `${showSM(job.scrap)} / ${showSM(job.rework)}`, ""],
-                  ["Tempo RUN documentato", runTime(job), ""],
-                ].map(([label, value, detail]) => <div key={label} className="min-w-0 px-4 py-3 rounded-xl border border-line bg-white shadow-sm">
+                  ["Avviata", observedDuration(times.get(job.key)?.started), ""],
+                  ["Preparazione", observedDuration(times.get(job.key)?.preparation), ""],
+                  ["Run time · produzione", runTime(job), ""],
+                  ["Durata totale", observedDuration(times.get(job.key)?.total), ""],
+                ].map(([label, value, detail]) => <div key={label} className="min-w-0 px-3 py-2 rounded-xl border border-line bg-white shadow-sm">
                   <p className="text-[11px] uppercase tracking-wide font-semibold text-muted">{label}</p>
-                  <p className="mt-0.5 text-xl font-extrabold font-mono leading-tight">{value}</p>
+                  <p className="mt-0.5 text-base font-extrabold font-mono leading-tight break-words">{value}</p>
                   {detail && <p className="text-xs mt-0.5 text-muted break-words">{detail}</p>}
                 </div>)}
               </div>
+              <p className="text-xs text-muted">Tempi dalle transizioni concluse StateMonitor; — indica nessun intervallo concluso disponibile. La durata totale comprende avviata, preparazione e produzione disponibili.</p>
               <div className={`${card} min-w-0`}>
                 <h3 className="text-xs font-bold uppercase text-muted mb-2">Stati della Lavorazione</h3>
                 <p className="text-xs text-muted mb-2">Transizioni e quantità riportate da StateMonitor per ogni stato.</p>
-                {jobEvents.some((event) => event.key === job.key) ? <div className="max-h-[min(60vh,36rem)] overflow-auto pr-2 custom-scrollbar">
+                {jobEvents.some((event) => event.key === job.key) ? <div className={`${chartOpen ? "max-h-[min(30vh,18rem)]" : "max-h-[min(60vh,36rem)]"} overflow-auto pr-2 custom-scrollbar`}>
                   <table className="w-full min-w-[760px] text-sm text-left">
                     <thead className="sticky top-0 bg-white shadow-xs text-xs text-muted"><tr>{["Stato", "Data", "Richiesti", "Buoni", "Totale", "Scarti", "Rilavorazione", "Nota", "Commento"].map((heading) => <th key={heading} className="px-2 py-2">{heading}</th>)}</tr></thead>
                     <tbody className="divide-y divide-line">{jobEvents.filter((event) => event.key === job.key).slice().reverse().map((event, index) => <tr key={`${event.time}-${index}`} className="hover:bg-canvas/50">
@@ -338,6 +349,21 @@ export function StateMonitorWorkspace({ machineName, tab }: { machineName: strin
                     </tr>)}</tbody>
                   </table>
                 </div> : <p className="text-sm text-muted">Nessuno stato della Lavorazione disponibile.</p>}
+              </div>
+              <div className={card}>
+                <button type="button" aria-expanded={chartOpen} onClick={() => setChartOpen((open) => !open)}
+                  className={`flex w-full items-center justify-between gap-4 text-left cursor-pointer ${chartOpen ? "mb-2" : ""}`}>
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-muted">Lavoro per Lavorazione</span>
+                  {chartOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                </button>
+                {chartOpen && <PieChart compact label={`Stati della Lavorazione ${jobLabel(job)}`} slices={statePieSlices((() => {
+                  const totals = times.get(job.key);
+                  return [
+                    { label: "AVVIATA", color: stateColors.started, duration: totals?.started ?? 0 },
+                    { label: "PREPARAZIONE", color: stateColors.preparation, duration: totals?.preparation ?? 0 },
+                    { label: "PRODUZIONE", color: stateColors.run, duration: totals?.production ?? 0 },
+                  ].filter((state) => state.duration > 0);
+                })(), duration)} />}
               </div>
             </>}
           </section>
@@ -349,7 +375,7 @@ export function StateMonitorWorkspace({ machineName, tab }: { machineName: strin
             {blockedReason && <p className="text-xs font-semibold text-amber-900">{blockedReason}</p>}
             <p className="text-xs text-muted">Modifica, eliminazione, azzeramento e riordino non sono disponibili qui: gestiscili in StateMonitor.</p>
             {!snapshot ? <p className="text-sm text-muted">Dati non disponibili.</p> : !filtered.length ? <div className={`${card} text-center text-sm text-muted`}>Nessuna Lavorazione disponibile.</div> :
-              <div className="bg-white border border-line rounded-xl overflow-x-auto"><table className="w-full min-w-[800px] text-sm text-left"><thead className="bg-canvas/50 text-xs uppercase text-muted"><tr>{["Lavorazione", "Fase", "Lotto", "Produzione", "Stato", "Importazione", "Tempo attivo", "Ultima registrazione"].map((heading) => <th key={heading} className="px-3 py-3">{heading}</th>)}</tr></thead>
+              <div className="bg-white border border-line rounded-xl overflow-x-auto"><table className="w-full min-w-[800px] text-sm text-left"><thead className="bg-canvas/50 text-xs uppercase text-muted"><tr>{["Lavorazione", "Fase", "Lotto", "Produzione", "Stato", "Importazione", "Run time", "Ultima registrazione"].map((heading) => <th key={heading} className="px-3 py-3">{heading}</th>)}</tr></thead>
                 <tbody className="divide-y divide-line">{filtered.map((item) => <tr key={item.key} onClick={() => setSelected(item.key)} className="cursor-pointer hover:bg-brand-50/60">
                   <td className="px-3 py-3 font-bold">{item.number}</td><td className="px-3">{item.workstep}</td><td className="px-3">{item.batch}</td>
                   <td className="px-3">{showSM(item.ok)} / {showSM(item.target)}</td><td className="px-3"><JobState state={item.state} /></td>
@@ -360,20 +386,35 @@ export function StateMonitorWorkspace({ machineName, tab }: { machineName: strin
 
         {tab === "analysis" && <section className="flex flex-col gap-3">
           <div className="flex items-center justify-between"><div className="flex items-center gap-2"><BarChart3 size={18} className="text-brand-600" /><div><h2 className="font-bold">Storico macchina</h2><p className="text-xs text-muted">Stati riportati da StateMonitor</p></div></div></div>
-          <p className="text-xs text-muted">Lo storico si ferma all'ultima registrazione disponibile; N/D indica uno stato diverso da produttivo o pronto. Le associazioni non verificabili non sono attribuite a una Lavorazione. L'azzeramento dei dati è gestito da StateMonitor.</p>
-          <div className={card}><h3 className="text-xs font-bold uppercase text-muted mb-2">PDF Lavorazioni del periodo</h3>
-            <div className="flex flex-wrap items-end gap-3"><label className="text-xs text-muted">Dal <input type="datetime-local" value={from} onChange={(event) => setFrom(event.target.value)} className="block border border-line rounded-md p-1.5" /></label>
-              <label className="text-xs text-muted">Al <input type="datetime-local" value={to} onChange={(event) => setTo(event.target.value)} className="block border border-line rounded-md p-1.5" /></label>
-              <button type="button" disabled={!segments.length} onClick={() => void exportPeriod()} className="flex gap-1 items-center text-sm bg-brand-500 text-white rounded-lg px-3 py-1.5 disabled:opacity-40"><FileDown size={15} /> Crea PDF</button></div>
-            <p className="text-xs text-muted mt-2">Campi vuoti: intero intervallo disponibile. Il PDF mostra le ultime quantità riportate, non la produzione del solo periodo.</p></div>
-          <div className={card}>
-            <div className="flex gap-5 text-xs font-semibold mb-3">
-              {(["run", "stop", "unknown"] as const).map((state) => <span key={state}>{state === "run" ? "RUN" : state === "stop" ? "PRONTA" : "N/D"}: {segments.length ? duration(segments.filter((segment) => segment.state === state).reduce((sum, segment) => sum + segment.to - segment.from, 0)) : "—"}</span>)}
-            </div>
-            {segments.length ? <div className="h-72"><MachineStateChart states={segments} stopLabel="PRONTA" /></div> : <p className="text-sm text-muted">Storico insufficiente o non disponibile.</p>}
+          <p className="text-xs text-muted">Lo storico si ferma all'ultima registrazione disponibile. Sono esclusi gli intervalli senza Lavorazione verificabile e gli stati macchina non riconosciuti, salvo STARTED o MOUNT verificati. L'azzeramento dei dati è gestito da StateMonitor.</p>
+          <div className={`${card} flex flex-col gap-3`}>
+            <button type="button" aria-expanded={analysisExpanded} onClick={() => setAnalysisExpanded((value) => !value)} className="flex items-center gap-2 text-left">
+              <Database size={15} className="text-brand-600" /><span className="flex-1 text-xs font-bold uppercase tracking-wide text-muted">Dati disponibili</span>
+              {analysisExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            </button>
+            {analysisExpanded && (attributedSegments.length ? <>
+              <p className="text-sm font-bold">Dal {date(attributedSegments[0].from)} al {date(attributedSegments[attributedSegments.length - 1].to)}</p>
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+                {[["Intervallo selezionato riconosciuto", observedDuration(stateTotals.run + stateTotals.stop + stateTotals.started + stateTotals.preparation)], ["Stati macchina", String(snapshot?.state.length ?? 0)], ["Lavorazioni", String(jobs.length)]].map(([label, value]) =>
+                  <div key={label} className="rounded-lg bg-canvas px-3 py-2"><p className="text-[10px] font-bold uppercase text-muted">{label}</p><p className="text-sm font-bold">{value}</p></div>)}
+              </div>
+            </> : <p className="text-sm text-muted">Storico insufficiente o non disponibile.</p>)}
+            <AnalysisPeriodFilter oldest={attributedSegments[0]?.from ?? null} newest={attributedSegments[attributedSegments.length - 1]?.to ?? null} selection={selection} onChange={setSelection} onExport={exportPeriod} />
           </div>
+          <div className={card}>
+            <h3 className="text-xs font-bold uppercase tracking-wide text-muted mb-3">Stato macchina · periodo selezionato</h3>
+            <PieChart compact label={`Stato macchina ${machineName}`} slices={statePieSlices([
+              { label: "PRODUZIONE", color: stateColors.run, duration: stateTotals.run },
+              { label: "START", color: stateColors.started, duration: stateTotals.started },
+              { label: "PREPARAZIONE", color: stateColors.preparation, duration: stateTotals.preparation },
+              { label: "NON IN USO", color: stateColors.stop, duration: stateTotals.stop },
+            ].filter((state) => state.duration > 0), duration)} />
+            <p className="text-xs text-muted mt-3">STARTED e MOUNT verificati indicano start e preparazione; IDLE indica macchina non in uso, non necessariamente spenta.</p>
+          </div>
+          <AnalysisJobsList rows={analysisRows} formatDuration={duration} onOpenJob={onOpenJob ? (item) => onOpenJob(item.jobId) : undefined} />
+          <p className="text-xs text-muted">Le commesse precedenti possono contenere nomi pezzo o essere vuote.</p>
         </section>}
-      </div></main>
+      </div></Container>
     </>
   );
 }

@@ -14,6 +14,7 @@ export type ConnectionStatus = {
   ip: string | null;
   port: number | null;
   lastError: string | null;
+  syncError: string | null;
 };
 
 /**
@@ -27,6 +28,7 @@ export class ConnectionManager {
   // Connects on its own at startup, even the very first time.
   private wanted = true;
   private lastError: string | null = null;
+  private syncError: string | null = null;
   private latest: MachineSnapshot | null = null;
   private failures = 0;
   private nextAttempt = 0;
@@ -55,6 +57,7 @@ export class ConnectionManager {
       ip: this.ip,
       port: this.port,
       lastError: this.lastError,
+      syncError: this.syncError,
     };
   }
 
@@ -108,25 +111,44 @@ export class ConnectionManager {
   }
 
   async write(data: unknown) {
-    // Changing the job while the machine is running would corrupt the running production.
-    if (this.machine.isConnected && this.latest?.stato) {
-      return {
-        success: false,
-        message: "La macchina è in RUN: la scrittura dei parametri non è consentita.",
-      };
-    }
-    const result = await this.machine.writeData(data);
-    if (result.success) {
-      // The quantity has no PLC tag: it is kept with the Lavorazione details on the PC.
+    return this.exclusive(async () => {
+      if (!this.machine.isConnected || !this.latest) return { success: false, message: "Stato macchina non disponibile." };
+      if (this.latest.stato) return { success: false, message: "La macchina è in RUN: la scrittura dei parametri non è consentita." };
+      if (!data || typeof data !== "object" || Array.isArray(data)) return { success: false, message: "Dati Lavorazione non validi." };
       const input = data as Record<string, unknown>;
-      const text = (value: unknown) => (typeof value === "string" || typeof value === "number" ? String(value) : "");
+      if (typeof input.Lavorazione !== "string" || !input.Lavorazione.trim() ||
+          typeof input.numeroOrdine !== "string" ||
+          (typeof input.quantita !== "string" && typeof input.quantita !== "number")) {
+        return { success: false, message: "Dati Lavorazione non validi." };
+      }
       this.store.setActiveJob({
-        Lavorazione: text(input.Lavorazione),
-        numeroOrdine: text(input.numeroOrdine),
-        quantitaRichiesta: text(input.quantita),
+        Lavorazione: input.Lavorazione,
+        numeroOrdine: input.numeroOrdine,
+        quantitaRichiesta: String(input.quantita),
       }, true);
+      await this.syncDisplay();
+      return {
+        success: true,
+        message: this.syncError
+          ? `Lavorazione salvata, ma il display PLC non è sincronizzato: ${this.syncError}`
+          : "Lavorazione salvata in coda. Il display PLC mostra la Lavorazione corrente.",
+      };
+    });
+  }
+
+  private async syncDisplay(): Promise<void> {
+    const desired = this.store.displayJob();
+    const current = await this.machine.readJob();
+    if (!current.success) {
+      this.syncError = current.message;
+      return;
     }
-    return result;
+    if (current.data.Lavorazione === desired.Lavorazione && current.data.numeroOrdine === desired.numeroOrdine && current.data.quantita === desired.quantita) {
+      this.syncError = null;
+      return;
+    }
+    const result = await this.machine.writeData(desired);
+    this.syncError = result.success ? null : result.message ?? "Scrittura parametri PLC fallita.";
   }
 
   async stop(): Promise<void> {
@@ -181,10 +203,8 @@ export class ConnectionManager {
       this.failures = 0;
       this.lastError = null;
       this.latest = result.data;
-      // The job tags are optional: a failed read keeps the previous job instead of breaking logging.
-      const job = await this.machine.readJob();
-      if (job) this.store.setActiveJob(job);
       this.store.record(result.data);
+      await this.syncDisplay();
       return;
     }
 

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
 
@@ -107,6 +108,29 @@ async function importIssue(db: Queryable): Promise<string | null> {
 export class StateMonitorService {
   private pool: pg.Pool | null = null;
 
+  constructor(private readonly localDataDirectory: string) {}
+
+  private localCommissions(): Record<string, string> {
+    let contents: string;
+    try {
+      contents = fs.readFileSync(path.join(this.localDataDirectory, "statemonitor-commissions.json"), "utf8");
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return {};
+      throw error;
+    }
+    const parsed: unknown = JSON.parse(contents);
+    if (!Array.isArray(parsed)) throw new Error("Il file delle commesse locali StateMonitor non è valido.");
+    const entries = new Map<string, string>();
+    for (const value of parsed) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Commessa locale StateMonitor non valida.");
+      const entry: Record<string, unknown> = value;
+      const key = JSON.stringify([text(entry.number, "Lavorazione", 50), text(entry.workstep, "Fase", 50), batchNumber(entry.batch)]);
+      if (entries.has(key)) throw new Error("Commessa locale StateMonitor duplicata.");
+      entries.set(key, text(entry.commission, "Commessa", 250));
+    }
+    return Object.fromEntries(entries);
+  }
+
   private db(): pg.Pool {
     if (!this.pool) {
       const envFile = process.env.STATEMONITOR_ENV_FILE;
@@ -157,7 +181,7 @@ export class StateMonitorService {
 
   async workspace() {
     const id = await this.tnc620();
-    return { ...await this.read(id, "external"), importIssue: await this.importIssue() };
+    return { ...await this.read(id, "external"), importIssue: await this.importIssue(), localCommissions: this.localCommissions() };
   }
 
   async submitWorkspace(input: Record<string, unknown>) {
@@ -212,14 +236,13 @@ export class StateMonitorService {
       targetQuantity: quantity(input.targetQuantity, "Quantità richiesta"),
       batchQuantity,
       machineId: machineId(input.machineId),
-      itemName: typeof input.itemName === "string" ? input.itemName.trim() : "",
+      itemName: optionalText(input.itemName, "Commessa", 250) ?? "",
       description: optionalText(input.description, "Descrizione", 250),
       priority: optionalText(input.priority, "Priorità", 50),
       plannedStart: localDateTime(input.plannedStart, "Inizio previsto"),
       latestEnd: localDateTime(input.latestEnd, "Fine massima"),
       mappingMode: mappingMode(input.mappingMode),
     };
-    if (job.itemName.length > 250) throw new Error("Nome pezzo: massimo 250 caratteri.");
     if (job.priority && !["EXTREM_HIGH", "HIGH", "NORMAL", "LOW", "EXTREM_LOW"].includes(job.priority)) {
       throw new Error("Priorità StateMonitor non valida.");
     }
@@ -254,6 +277,7 @@ export class StateMonitorService {
         await client.query("COMMIT");
         return { externalId: job.externalId, existing: true };
       }
+      if (!job.itemName) throw new Error("Commessa: inserire un valore valido (massimo 250 caratteri).");
       const state = await client.query(
         "SELECT state, timestamp FROM public.machine_state_history_v2 WHERE machine_id = $1 AND timestamp = (SELECT MAX(timestamp) FROM public.machine_state_history_v2 WHERE machine_id = $1)",
         [job.machineId],

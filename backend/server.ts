@@ -154,7 +154,7 @@ export async function startServer(options: StartServerOptions = {}) {
   const qgrindStore = new DataStore(layout.qgrindDirectory, backup, "qgrind", "qgrind");
   const qgrindMachine = new QgrindManager(qgrindStore);
   qgrindMachine.start();
-  const stateMonitor = new StateMonitorService();
+  const stateMonitor = new StateMonitorService(layout.generalDirectory);
   const server = http.createServer(async (request, response) => {
     let url: URL;
     try {

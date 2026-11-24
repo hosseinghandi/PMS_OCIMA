@@ -1,20 +1,12 @@
 import { downloadPdf, PDF_CROSS, PDF_TICK, type PdfSection } from "./pdf";
+import { formatDuration } from "./duration";
 import type { JobCycle, JobEvent, JobsResult, JobSummary, StateSegment, Timeline } from "../types/types";
 
 const NO_JOB = "Senza Lavorazione";
 const dateTime = (t: number) => new Date(t).toLocaleString("it-IT");
 const clock = (t: number) => new Date(t).toLocaleTimeString("it-IT");
 
-function duration(ms: number | null): string {
-  if (ms === null) return "-";
-  const total = Math.round(ms / 1000);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  if (h) return `${h} h ${String(m).padStart(2, "0")} min ${String(s).padStart(2, "0")} s`;
-  if (m) return `${m} min ${String(s).padStart(2, "0")} s`;
-  return `${s} s`;
-}
+const duration = formatDuration;
 
 const EVENT_TEXT = {
   "cycle-start": "Inizio ciclo",
@@ -22,7 +14,7 @@ const EVENT_TEXT = {
   wait: "Macchina in WAIT",
   "wait-end": "Fine WAIT",
 } as const;
-const STATE_TEXT = { run: "RUN", stop: "OFF", alarm: "ERRORE" } as const;
+const STATE_TEXT = { run: "RUN", stop: "NON IN USO", alarm: "ERRORE" } as const;
 
 // Both tables are printed two rows side by side: 4 columns for cycles (8 printed), 3 for activity (6 printed).
 const COLUMN_WIDTHS = [0.32, 0.4, 0.28];
@@ -116,13 +108,14 @@ export async function downloadPeriodReport(dataApi: string, period: { from: numb
     post<Timeline>(dataApi, "timeline", period),
   ]);
   const jobs: JobReportData[] = [];
+  const present = new Set(timeline.jobs.map((job) => job.job));
   for (const job of list.jobs) {
+    if (!present.has(job.Lavorazione)) continue;
     const states = timeline.states.filter((s) => s.job === job.Lavorazione);
-    if (!states.length) continue;
     const detail = (await post<JobsResult>(dataApi, "jobs", { ...period, Lavorazione: job.Lavorazione })).detail;
     if (detail) jobs.push({ summary: detail.summary, cycles: detail.cycles, events: detail.events, states, cycleTimeIsRun: true });
   }
-  if (jobs.length) await downloadPeriodPdf(period, jobs, machineName);
+  if (jobs.length) await downloadPeriodPdf(period, jobs, machineName, timeline.statesTruncated);
   return jobs.length;
 }
 
@@ -133,7 +126,7 @@ export async function downloadJobPdf(data: JobReportData, machineName: string): 
     machineName,
     filename: `Lavorazione-${name.replace(/[^\w-]+/g, "_")}-${fileDate()}.pdf`,
     title: `Lavorazione ${name}`,
-    subtitle: `${summary.ordine ? `Commessa ${summary.ordine} · ` : ""}dal ${dateTime(summary.firstSeen)} al ${dateTime(summary.lastSeen)}`,
+    subtitle: `${summary.ordine ? `Commessa ${summary.ordine}` : "Senza com."} · dal ${dateTime(summary.firstSeen)} al ${dateTime(summary.lastSeen)}`,
     summary: [
       {
         label: "Produzione",
@@ -147,7 +140,7 @@ export async function downloadJobPdf(data: JobReportData, machineName: string): 
         note: "Cicli esclusi dalla produzione (X).",
       },
       { label: "Tempo RUN totale", value: duration(summary.workMs), note: "Tempo con macchina in RUN." },
-      { label: "Macchina inattiva", value: duration(inactiveMs(data.states)), note: "Tempo con macchina ferma (OFF)." },
+      { label: "Macchina non in uso", value: duration(inactiveMs(data.states)), note: "Tempo con macchina ferma." },
       { label: "Allarmi", value: String(summary.alarms), note: `In allarme per ${duration(summary.alarmMs)}.` },
       {
         label: "Stato",
@@ -163,13 +156,13 @@ export async function downloadJobPdf(data: JobReportData, machineName: string): 
 }
 
 // One report for the whole analysis period: a pair of tables for every Lavorazione.
-export async function downloadPeriodPdf(period: { from: number; to: number }, jobs: JobReportData[], machineName: string): Promise<void> {
+export async function downloadPeriodPdf(period: { from: number; to: number }, jobs: JobReportData[], machineName: string, statesTruncated = false): Promise<void> {
   const total = (pick: (j: JobReportData) => number) => jobs.reduce((a, j) => a + pick(j), 0);
   await downloadPdf({
     machineName,
     filename: `analisi-Lavorazioni-${fileDate()}.pdf`,
     title: "Analisi Lavorazioni",
-    subtitle: `Dal ${dateTime(period.from)} al ${dateTime(period.to)}`,
+    subtitle: `Dal ${dateTime(period.from)} al ${dateTime(period.to)}${statesTruncated ? " · Storico stati limitato alle ultime 4000 transizioni." : ""}`,
     summary: [
       { label: "Lavorazioni", value: String(jobs.length), note: "Lavorate nel periodo scelto." },
       { label: "Produzione", value: String(total((j) => j.summary.qtaProdotta)), note: "Pezzi prodotti, cicli esclusi non contati." },
@@ -180,7 +173,7 @@ export async function downloadPeriodPdf(period: { from: number; to: number }, jo
         note: "Cicli esclusi dalla produzione (X).",
       },
       { label: "Tempo RUN totale", value: duration(total((j) => j.summary.workMs)), note: "Tempo con macchina in RUN." },
-      { label: "Macchina inattiva", value: duration(total((j) => inactiveMs(j.states))), note: "Tempo con macchina ferma (OFF)." },
+      { label: "Macchina non in uso", value: duration(total((j) => inactiveMs(j.states))), note: "Tempo con macchina ferma." },
       { label: "Allarmi", value: String(total((j) => j.summary.alarms)), note: "Allarmi registrati nel periodo." },
       {
         label: "Lavorazioni finite",

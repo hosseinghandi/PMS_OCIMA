@@ -32,6 +32,7 @@ export function useMachine(machineApi: string, defaultIp: string, defaultPort: n
   const [reconnecting, setReconnecting] = useState<boolean>(false);
   const [backendOffline, setBackendOffline] = useState<boolean>(false);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [unassignedRunning, setUnassignedRunning] = useState(false);
 
   // Mirror the backend's real link state (it auto-connects and auto-retries on its own),
@@ -48,6 +49,7 @@ export function useMachine(machineApi: string, defaultIp: string, defaultPort: n
           ip: string | null;
           port: number | null;
           lastError: string | null;
+          syncError?: string | null;
           unassignedRunning: boolean;
         }>(machineApi, "status");
         if (cancelled) return;
@@ -61,12 +63,14 @@ export function useMachine(machineApi: string, defaultIp: string, defaultPort: n
         setReconnecting(status.reconnecting);
         setUnassignedRunning(status.connected && status.unassignedRunning);
         setStatusError(status.connected ? null : status.lastError);
+        setSyncError(status.connected ? status.syncError ?? null : null);
       } catch {
         if (cancelled) return;
         setBackendOffline(true);
         setIsConnected(false);
         setReconnecting(false);
         setUnassignedRunning(false);
+        setSyncError(null);
       } finally {
         if (!cancelled) timeout = setTimeout(refresh, 2000);
       }
@@ -189,6 +193,7 @@ export function useMachine(machineApi: string, defaultIp: string, defaultPort: n
     reconnecting,
     backendOffline,
     statusError,
+    syncError,
     unassignedRunning,
     connect,
     disconnect,

@@ -15,12 +15,14 @@ type MesWritePanelProps = {
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   channel?: string;
   busy?: boolean;
+  queueMode?: boolean;
   blockedReason?: string | null;
   stateMonitor?: {
     workstep: string;
     batch: string;
     batchQuantity: string;
     itemName: string;
+    allowLegacyRetry?: boolean;
     advanced: StateMonitorAdvanced;
     onWorkstepChange: (value: string) => void;
     onBatchChange: (value: string) => void;
@@ -35,10 +37,11 @@ type FieldProps = {
   value: string;
   placeholder: string;
   disabled: boolean;
+  required?: boolean;
   onChange: (value: string) => void;
 };
 
-function MesField({ label, value, placeholder, disabled, onChange }: FieldProps) {
+function MesField({ label, value, placeholder, disabled, required, onChange }: FieldProps) {
   const id = label.toLowerCase().replaceAll(" ", "-");
   
   return (
@@ -52,6 +55,7 @@ function MesField({ label, value, placeholder, disabled, onChange }: FieldProps)
         value={value}
         onChange={(event) => onChange(event.target.value)}
         disabled={disabled}
+        required={required}
               className="w-full bg-white border border-line rounded-lg px-3 py-2 text-sm text-ink focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 disabled:opacity-50 disabled:bg-canvas font-mono transition"
         placeholder={placeholder}
       />
@@ -72,6 +76,7 @@ export function MesWritePanel({
   onSubmit,
   channel = "Canale Scrittura OPC UA",
   busy = false,
+  queueMode = false,
   blockedReason,
   stateMonitor,
 }: MesWritePanelProps) {
@@ -85,7 +90,7 @@ export function MesWritePanel({
           </span>
           <div>
             <h2 className="text-sm font-bold leading-tight">Dati dal MES</h2>
-            <p className="text-[11px] text-muted">Parametri di lavoro da inviare alla macchina</p>
+            <p className="text-[11px] text-muted">{queueMode ? "La Lavorazione corrente della coda viene mostrata sul pannello macchina." : "Parametri di lavoro da inviare alla macchina"}</p>
           </div>
         </div>
 
@@ -117,8 +122,7 @@ export function MesWritePanel({
           />
           {stateMonitor && <>
             <MesField label="Quantità lotto (opzionale)" value={stateMonitor.batchQuantity} onChange={stateMonitor.onBatchQuantityChange} disabled={locked} placeholder="Numero lotto se omessa" />
-            <MesField label="Nome pezzo (opzionale)" value={stateMonitor.itemName} onChange={stateMonitor.onItemNameChange} disabled={locked} placeholder="Nome pezzo" />
-            <p className="sm:col-span-3 text-xs text-muted">Lavorazione, fase, lotto e quantità produzione sono obbligatori. Se omessa, la quantità lotto sarà uguale al numero lotto. L'esito dell'importazione sarà visibile nelle Lavorazioni.</p>
+            <MesField label="Commessa" value={stateMonitor.itemName} onChange={stateMonitor.onItemNameChange} disabled={locked} required={!stateMonitor.allowLegacyRetry} placeholder="Numero commessa" />
             <StateMonitorAdvancedFields value={stateMonitor.advanced} onChange={stateMonitor.onAdvancedChange} disabled={locked} />
           </>}
 
@@ -133,7 +137,7 @@ export function MesWritePanel({
             disabled={locked}
             className="sm:col-span-3 bg-brand-500 hover:bg-brand-600 text-white py-2 rounded-lg text-sm font-semibold transition flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
           >
-            <Send size={16} /> Scrivi Parametri alla Macchina
+            <Send size={16} /> {queueMode ? "Aggiungi Lavorazione" : "Scrivi Parametri alla Macchina"}
           </button>
 
           {writeStatus && (

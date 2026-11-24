@@ -36,7 +36,8 @@ export interface Timeline {
     newest: number | null;
   };
   states: StateSegment[];
-  jobs: { job: string; runMs: number; alarmMs: number; stopMs: number }[];
+  statesTruncated: boolean;
+  jobs: { job: string; ordine: string; runMs: number; alarmMs: number; stopMs: number }[];
 }
 
 export interface JobSummary {

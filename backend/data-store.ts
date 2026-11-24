@@ -15,7 +15,7 @@ const FLUSH_INTERVAL_MS = 5000;
 const BACKUP_INTERVAL_MS = 10 * 60 * 1000;
 const HEARTBEAT_MS = 30_000;
 export const DATA_FILES = ["samples.jsonl", "settings.json", "jobs.json", "cycle-production.json", "unassigned-sequence.json"] as const;
-const GENERAL_FILES = ["backup-location.json"] as const;
+const GENERAL_FILES = ["backup-location.json", "statemonitor-commissions.json"] as const;
 
 export type MachineSnapshot = {
   pezziProdottiTot: string | number;
@@ -55,7 +55,8 @@ export type StateSegment = { from: number; to: number; state: MachineState; job:
 export type Timeline = {
   storage: { usedBytes: number; maxBytes: number; totalSamples: number; oldest: number | null; newest: number | null };
   states: StateSegment[];
-  jobs: { job: string; runMs: number; alarmMs: number; stopMs: number }[];
+  statesTruncated: boolean;
+  jobs: { job: string; ordine: string; runMs: number; alarmMs: number; stopMs: number }[];
 };
 
 export class BackupManager {
@@ -328,13 +329,13 @@ export class DataStore {
     if (!explicit && key === this.dismissed) return;
     this.dismissed = null;
     // After a restart the stored details win: they may have been edited by the user.
-    if (first && Lavorazione === this.activeJob && this.jobMeta[Lavorazione]) return;
+    if (first && !explicit && Lavorazione === this.activeJob && this.jobMeta[Lavorazione]) return;
     this.activeJob = Lavorazione;
     const known = this.jobMeta[Lavorazione];
     this.jobMeta[Lavorazione] = {
       ...known,
-      ordine: ordine || known?.ordine || "",
-      qta: qta || known?.qta || "",
+      ordine: explicit ? ordine : ordine || known?.ordine || "",
+      qta: explicit ? qta : qta || known?.qta || "",
       lastSeen: Date.now(),
       addedAt: known?.addedAt ?? Date.now(),
       unassigned: false,
@@ -546,6 +547,12 @@ export class DataStore {
     const name = result.jobs.find((job) => job.queuePosition === 1)?.Lavorazione ?? "";
     this.headCache = { at: now, name };
     return name;
+  }
+
+  displayJob(): { Lavorazione: string; numeroOrdine: string; quantita: string } {
+    const name = this.queueHead(Date.now()) || this.unassignedJob || "";
+    const meta = this.jobMeta[name];
+    return { Lavorazione: name, numeroOrdine: meta?.ordine ?? "", quantita: meta?.qta ?? "" };
   }
 
   hasUnassignedRunningData(): boolean {
@@ -792,7 +799,8 @@ export class DataStore {
         newest: live ? (all[all.length - 1]?.t ?? null) : (real[real.length - 1]?.t ?? null),
       },
       states: states.length > MAX_SEGMENTS ? states.slice(-MAX_SEGMENTS) : states,
-      jobs: [...jobTotals.entries()].map(([job, totals]) => ({ job, ...totals })),
+      statesTruncated: states.length > MAX_SEGMENTS,
+      jobs: [...jobTotals.entries()].map(([job, totals]) => ({ job, ordine: this.jobMeta[job]?.ordine ?? "", ...totals })),
     };
   }
 }

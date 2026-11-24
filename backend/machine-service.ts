@@ -21,6 +21,7 @@ type MESDataFromMachine = {
 type MESDataToMachine = {
   numeroOrdine: string;
   Lavorazione: string;
+  quantita: string;
 };
 
 const nodeIds = {
@@ -33,11 +34,13 @@ const nodeIds = {
   fineCiclo: "ns=2;s=Tags.FineCiclo",
   numeroOrdine: "ns=2;s=Tags.NumeroOrdine",
   Lavorazione: "ns=2;s=Tags.Commessa",
+  quantita: "ns=2;s=Tags.QtaRichiesta",
 } as const;
 
 const writeFields = [
   "numeroOrdine",
   "Lavorazione",
+  "quantita",
 ] as const;
 type WriteField = (typeof writeFields)[number];
 type Client = ReturnType<typeof OPCUAClient.create>;
@@ -46,6 +49,7 @@ type Session = import("node-opcua-client").ClientSession;
 const writeDataTypes: Record<WriteField, DataType> = {
   numeroOrdine: DataType.String,
   Lavorazione: DataType.String,
+  quantita: DataType.String,
 };
 
 function errorMessage(error: unknown): string {
@@ -217,12 +221,8 @@ export class OPCUAMachineService {
     }
   }
 
-  async readJob(): Promise<{
-    Lavorazione: string;
-    numeroOrdine: string;
-    quantitaRichiesta: string;
-  } | null> {
-    if (!this.session) return null;
+  async readJob(): Promise<{ success: true; data: MESDataToMachine } | { success: false; message: string }> {
+    if (!this.session) return { success: false, message: "Macchina non collegata." };
     try {
       const results = await this.session.read(
         writeFields.map((field) => ({
@@ -230,13 +230,16 @@ export class OPCUAMachineService {
           attributeId: AttributeIds.Value,
         })),
       );
-      if (results.some((result) => result.statusCode !== StatusCodes.Good)) return null;
-      const [numeroOrdine, Lavorazione] = results.map((result) =>
-        String(result.value?.value ?? ""),
-      );
-      return { numeroOrdine, Lavorazione, quantitaRichiesta: "" };
-    } catch {
-      return null;
+      if (results.length !== writeFields.length) return { success: false, message: "Risposta PLC incompleta durante la lettura dei parametri." };
+      for (const [index, result] of results.entries()) {
+        if (result.statusCode !== StatusCodes.Good || result.value?.dataType !== DataType.String || typeof result.value.value !== "string") {
+          return { success: false, message: `Lettura ${writeFields[index]} non valida: ${statusMessage(result.statusCode)}, tipo ${dataTypeName(result.value?.dataType)}.` };
+        }
+      }
+      const [numeroOrdine, Lavorazione, quantita] = results.map((result) => String(result.value.value));
+      return { success: true, data: { numeroOrdine, Lavorazione, quantita } };
+    } catch (error) {
+      return { success: false, message: `Lettura parametri PLC fallita: ${errorMessage(error)}` };
     }
   }
 
@@ -266,6 +269,9 @@ export class OPCUAMachineService {
           attributeId: AttributeIds.Value,
         })),
       );
+      if (nodes.length !== writeFields.length) {
+        return { success: false, message: "Risposta PLC incompleta durante il controllo dei parametri." };
+      }
       const badNode = nodes.find((node) => node.statusCode !== StatusCodes.Good);
       if (badNode) {
         const index = nodes.indexOf(badNode);
@@ -300,6 +306,9 @@ export class OPCUAMachineService {
         },
       }));
       const statuses = await this.session.write(writes);
+      if (statuses.length !== writeFields.length) {
+        return { success: false, message: "Risposta PLC incompleta durante la scrittura dei parametri." };
+      }
       const failed = statuses
         .map((status, index) => ({ status, field: writeFields[index] }))
         .filter(({ status }) => status !== StatusCodes.Good);

@@ -5,22 +5,13 @@ import { QueueOrderDialog } from "./QueueOrderDialog";
 import { downloadJobPdf } from "../lib/jobReport";
 import { useJobs, isExcess } from "../hooks/useJobs";
 import { useTimeline } from "../hooks/useTimeline";
-import { MachineStateChart } from "./HistoryChart";
+import { PieChart } from "./PieChart";
+import { stateColors, statePieSlices } from "../lib/machineStatePie";
+import { formatDuration } from "../lib/duration";
 import type { JobCycle, JobEvent, JobSummary } from "../types/types";
 
 const NO_FILTER = { from: null, to: null };
 const NO_JOB = "Senza Lavorazione";
-
-function formatDuration(ms: number | null): string {
-  if (ms === null) return "—";
-  const total = Math.round(ms / 1000);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  if (h) return `${h} h ${String(m).padStart(2, "0")} min ${String(s).padStart(2, "0")} s`;
-  if (m) return `${m} min ${String(s).padStart(2, "0")} s`;
-  return `${s} s`;
-}
 
 const fmtNumber = (value: number) => value.toLocaleString("it-IT");
 const fmtDate = (t: number) => new Date(t).toLocaleString("it-IT");
@@ -289,9 +280,13 @@ export function JobsPanel({
   dataApi,
   machineName,
   addJob,
+  initialSelected = null,
+  onBack,
 }: {
   dataApi: string;
   machineName: string;
+  initialSelected?: string | null;
+  onBack?: () => void;
   addJob?: {
     blockedReason: string | null;
     onAdd: (values: AddJobValues) => Promise<{ success: boolean; message?: string }>;
@@ -299,7 +294,7 @@ export function JobsPanel({
 }) {
   const [addOpen, setAddOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialSelected);
   const [chartOpen, setChartOpen] = useState(false);
   const { result, error, deleteJob, resetJob, editJob, toggleCycleProduction, setQueueOrder, resetQueueOrder } = useJobs(dataApi, search, selected);
   const [queueOpen, setQueueOpen] = useState(false);
@@ -358,23 +353,25 @@ export function JobsPanel({
     const detail = result?.detail;
     const summary = detail?.summary;
     const jobStates = (timeline?.states ?? []).filter((seg) => seg.job === selected);
+    const jobTotals = timeline?.jobs.find((item) => item.job === selected);
     return (
       <section className="flex flex-col gap-4">
       {dialog}
         <button
           type="button"
           onClick={() => {
-            setSelected(null);
+            if (onBack) onBack();
+            else setSelected(null);
             setChartOpen(false);
           }}
           className="self-start flex items-center gap-1.5 text-sm font-semibold text-muted hover:text-brand-600 cursor-pointer pt-1"
         >
-          <ArrowLeft size={16} /> Tutte le Lavorazioni
+          <ArrowLeft size={16} /> {onBack ? "Torna all'analisi" : "Tutte le Lavorazioni"}
         </button>
 
         {error && <p className="text-sm text-red-700">{error}</p>}
         {!summary || !detail ? (
-          <p className="text-sm text-muted">Caricamento…</p>
+          <p className="text-sm text-muted">{error ? "Dati della Lavorazione non disponibili." : result ? "Lavorazione non disponibile." : "Caricamento…"}</p>
         ) : (
           <>
             {isExcess(summary) && (
@@ -392,7 +389,7 @@ export function JobsPanel({
                   <LiveBadge job={summary} />
                 </div>
                 <p className="text-sm text-muted mt-0.5">
-                  {summary.ordine ? `Commessa ${summary.ordine} · ` : ""}
+                  {summary.ordine ? `Commessa ${summary.ordine} · ` : "Senza com. · "}
                   dal {fmtDate(summary.firstSeen)}
                 </p>
               </div>
@@ -433,8 +430,8 @@ export function JobsPanel({
               <Stat title="Cicli totali" value={fmtNumber(summary.cycles)} sub="inclusi non produzione" />
               <Stat title="Tempo RUN totale" value={formatDuration(summary.workMs)} />
             </div>
-            <div className="flex flex-col gap-3 h-[calc(100vh-27rem)] min-h-[260px] pb-2">
-            <div className={`grid grid-cols-2 gap-3 min-h-0 ${chartOpen ? "flex-[3]" : "flex-1"}`}>
+            <div className="flex flex-col gap-3 pb-2">
+            <div className={`grid grid-cols-2 gap-3 ${chartOpen ? "h-[calc(100vh-50rem)] min-h-[200px]" : "h-[calc(100vh-27rem)] min-h-[260px]"}`}>
               <div className="min-w-0 min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-4">
                 <h3 className="shrink-0 text-[11px] font-bold uppercase tracking-wide text-muted mb-2">
                   Cicli (inizio ciclo → fine ciclo)
@@ -536,7 +533,7 @@ export function JobsPanel({
                 )}
               </div>
             </div>
-            <div className={`${chartOpen ? "flex-[2]" : "shrink-0"} min-h-0 flex flex-col bg-white rounded-xl border border-line shadow-sm p-4`}>
+            <div className="flex flex-col bg-white rounded-xl border border-line shadow-sm p-4">
               <button
                 type="button"
                 aria-expanded={chartOpen}
@@ -546,9 +543,13 @@ export function JobsPanel({
                 <span className="text-[11px] font-bold uppercase tracking-wide text-muted">Lavoro per Lavorazione</span>
                 {chartOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
               </button>
-              {chartOpen && <div className="min-h-0 flex-1">
-                {jobStates.length ? (
-                  <MachineStateChart states={jobStates} />
+              {chartOpen && <div>
+                {jobTotals ? (
+                  <PieChart compact label={`Stato macchina per ${selected}`} slices={statePieSlices([
+                    { label: "RUN", color: stateColors.run, duration: jobTotals.runMs },
+                    { label: "NON IN USO", color: stateColors.stop, duration: jobTotals.stopMs },
+                    { label: "ERRORE", color: stateColors.alarm, duration: jobTotals.alarmMs },
+                  ], formatDuration)} />
                 ) : (
                   <p className="text-sm text-muted">Nessun dato di stato per questa Lavorazione.</p>
                 )}
@@ -678,7 +679,7 @@ export function JobsPanel({
                 <th className="px-3 py-3 font-semibold whitespace-nowrap">Numero Commessa</th>
                 <th className="px-3 py-3 font-semibold whitespace-nowrap">Produzione</th>
                 <th className="px-3 py-3 font-semibold">Stato</th>
-                <th className="px-3 py-3 font-semibold whitespace-nowrap">Tempo attivo</th>
+                <th className="px-3 py-3 font-semibold whitespace-nowrap">Run time</th>
                 <th className="px-3 py-3 font-semibold whitespace-nowrap">Ultima registrazione</th>
                 <th className="px-2 py-3 w-20" />
               </tr>
@@ -719,7 +720,7 @@ export function JobsPanel({
                     <span className="break-all">{label(job)}</span>
                     {job.live && job.running && <span className="sr-only"> · Macchina in RUN</span>}
                   </td>
-                  <td className="px-3 py-3 font-mono max-w-48 break-all">{job.ordine || "—"}</td>
+                  <td className="px-3 py-3 font-mono max-w-48 break-all">{job.ordine || "Senza com."}</td>
                   <td className="px-3 py-3 font-mono font-bold whitespace-nowrap tabular-nums">
                     <span className="text-brand-700">{job.qtaProdotta}</span>
                     <span className="text-muted">/</span>

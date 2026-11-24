@@ -2,16 +2,24 @@
 
 ## Mikron / StateMonitor
 
-Mikron has the same Controllo, Lavorazioni and Analisi navigation as the other
-machines. Its data comes from StateMonitor, not the platform's local job queue.
+Mikron has the same Controllo and Lavorazioni navigation as the other machines;
+its analysis is available from Overall. Its data comes from StateMonitor, not
+the platform's local job queue.
 Lavorazione is the StateMonitor job number; a job is identified by its number,
 workstep and batch. The latest reported quantities are shown, not quantities
 inferred from cycles. A database insert does not mean StateMonitor has
 accepted the job: check the import status and message in Lavorazioni.
 The job detail shows a scrollable history of reported status transitions and
-their quantities, with StateMonitor colours for the observed job states.
+their quantities, with StateMonitor colours for the observed job states. Its
+job-state pie chart can be expanded below this list.
 StateMonitor can report quantity changes separately from status changes; a
 quantity-only record does not replace the current job status.
+Job durations sum completed `STARTED`, `MOUNT` and `IN_PROGRESS` intervals
+up to the next reported state of the same job. RUN is `IN_PROGRESS`, not the
+sum of all job states; total duration is the sum of those three states.
+Stopped and open intervals are excluded, and all values are limited to
+available history. Missing completed intervals are shown as `—` and omitted
+from the job detail pie; they are not estimated.
 
 Enable the StateMonitor external reporting database and job data import.
 The app automatically selects the unique active `TNC620` machine and uses
@@ -28,18 +36,29 @@ settings are `STATEMONITOR_HOST`, `STATEMONITOR_PORT`, `STATEMONITOR_DATABASE`,
 ignored by Git; never commit credentials. The StateMonitor API is local-only;
 do not expose the development proxy to untrusted networks.
 
-The form sends real jobs. Lavorazione, workstep, batch number and production
-quantity are required. Batch quantity and part name are optional. If batch
+The form sends real jobs. Commessa, Lavorazione, workstep, batch number and production
+quantity are required. Commessa is stored in StateMonitor's `item_name` field;
+older entries may instead contain a part name or be empty. Batch quantity is optional. If batch
 quantity is omitted, the app sends the batch number as the batch quantity;
 in that case the batch number must be between 1 and 2,147,483,647. The
 advanced options allow an optional priority, planned start, latest end and
 description. Dates are stored as local wall-clock times in StateMonitor's
 timestamp-without-time-zone columns; leave fields empty to omit them.
 StateMonitor normally polls every 30 seconds; the workspace refreshes every 10 seconds.
+The import identifies the destination machine through its mapping, but does
+not confirm that the job has been assigned or started; check the reported job
+state in StateMonitor. An absent state is shown as "Stato non segnalato".
 Retry an uncertain submission with unchanged fields; the external ID is retained
 in the browser until a successful response or an explicit reset. Check the
 previous result before starting a new submission. Form values are not retained
-across restarts.
+across restarts. An exact retry of a previously inserted job with a blank
+`item_name` remains possible; new jobs cannot omit Commessa.
+For older jobs without an `item_name`, app-only corrections can be stored in
+`data/general/statemonitor-commissions.json` as a JSON array of objects with
+string fields `number`, `workstep`, `batch` and `commission`. They are matched
+by all three job identity fields and do not modify StateMonitor. A reported
+`item_name` takes precedence; duplicate or invalid entries are reported as
+errors. The file is included in the automatic backup.
 
 The latest reported machine state does not prove that the machine is online.
 Both job submission forms are blocked unless the latest reported state is
@@ -52,11 +71,34 @@ Productive time is attributed only when exactly one active job can be verified
 from the job history; otherwise it is left unassigned or marked unverifiable.
 Unknown machine states are not treated as stopped or alarms. Graphs and times
 end at the last available event, rather than assuming the last state is still
-current. The workspace reads at most 5,000 recent rows per reporting table and
+current. The analysis pie charts and grouped Lavorazioni list share the
+selected period; the PDF uses the same period. Blank bounds select all available
+data, and the selected end minute is included. Quick periods end at the latest
+available recording; if the full history fits in the period, the chart remains
+unchanged. Delta and Qgrind show RUN, non-use
+and error; their grouping uses the latest stored commessa for each Lavorazione.
+Their period PDF includes jobs from uncapped totals and warns if its detailed
+state history was limited to the last 4,000 transitions.
+Mikron analysis shows productive and IDLE (non-use) machine states, plus
+verified job `STARTED` and `MOUNT` intervals as start and preparation.
+Start and preparation take precedence over overlapping machine states, so
+time is not counted twice; their analysis totals can differ from the completed
+job-state durations in job details. Unknown machine states are excluded unless
+a uniquely verified job is in `STARTED` or `MOUNT`. All time without a verified
+job is excluded from Mikron analysis, including productive and IDLE time.
+IDLE is not necessarily power-off; error durations are not available for
+Mikron. The workspace reads at most 5,000 recent rows per reporting table and
 warns when this limit is reached; job attribution is disabled if job history
 is truncated. Reporting may be delayed or incomplete depending on StateMonitor
 and machine configuration. PDF quantities are the latest reported totals, not
 production within the selected period.
+
+The Overall sidebar view provides a card for each machine, opening its analysis
+with period controls and PDF. On Overall, the combined Lavorazioni list below
+the cards groups results by machine and then commessa. Machine, commessa and job
+filters can be combined; unavailable machine data is reported separately.
+The combined list uses all available history, not the period selected in a
+machine's analysis.
 
 Editing, deleting, resetting, reordering and manually changing cycle production
 are not performed locally for Mikron; manage these actions in StateMonitor.
@@ -101,6 +143,16 @@ including while it is still open; a late finish does not remove that warning.
 The six-hour check uses elapsed time, not RUN time. Existing manual production choices
 remain associated with their original cycle start time; review them after
 historical cycles are merged.
+
+For Delta, the app's local queue is the source of the Lavorazione being
+recorded. It synchronizes its current name, commessa and requested quantity
+to the display-only OPC UA tags `Commessa`, `NumeroOrdine` and `QtaRichiesta`
+(all strings). Synchronization also runs during RUN, while manual submission
+remains blocked during RUN. An unassigned entry is displayed when one is
+being recorded; otherwise the tags are cleared if the queue is empty.
+Synchronization errors are shown in the app and retried. PLC writes are
+separate operations, so the operator display can temporarily disagree with
+the app after a communication or write failure.
 
 When a machine runs without an assigned job, each completed cycle is recorded
 under its own numbered `Senza Lavorazione` entry. Rename an entry from the jobs

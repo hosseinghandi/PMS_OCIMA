@@ -1,4 +1,5 @@
 export type MachineId = "delta" | "qgrind" | "mikron";
+export type JobTarget = { machineId: MachineId; jobId: string };
 export type Tab = "control" | "jobs" | "analysis";
 
 export const tabTitles: Record<Tab, string> = {
