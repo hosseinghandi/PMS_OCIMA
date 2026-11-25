@@ -27,6 +27,21 @@ type StartServerOptions = {
   dataDirectory?: string;
 };
 
+type Role = "admin" | "operator";
+// In-memory: logging in again is required after a backend restart.
+const sessions = new Map<string, Role>();
+// Operators only read: no machine writes, connection changes or edits to stored data.
+const OPERATOR_ROUTES = new Set([
+  "/api/machine/read",
+  "/api/machine/status",
+  "/api/data/timeline",
+  "/api/data/jobs",
+  "/api/data/location",
+  "/api/statemonitor/machines",
+  "/api/statemonitor/read",
+  "/api/statemonitor/workspace",
+]);
+
 function passwordMatches(value: unknown): boolean {
   if (typeof value !== "string") return false;
   const expected = Buffer.from(process.env.DELTA_DELETE_PASSWORD ?? "Ocima2026");
@@ -192,7 +207,7 @@ export async function startServer(options: StartServerOptions = {}) {
     // or from another computer on the network.
     if (
       request.method !== "POST" ||
-      !/^\/api\/(machine|data|qgrind|qgrind-data|statemonitor)\//.test(pathname)
+      !/^\/api\/(auth|machine|data|qgrind|qgrind-data|statemonitor)\//.test(pathname)
     ) {
       sendJson(response, 404, { message: "Endpoint not found." });
       return;
@@ -205,6 +220,42 @@ export async function startServer(options: StartServerOptions = {}) {
         return;
       }
       const input = body as Record<string, unknown>;
+      if (pathname === "/api/auth/login") {
+        const role = input.role === "admin" || input.role === "operator" ? input.role : null;
+        if (!role || (role === "admin" && !passwordMatches(input.password))) {
+          sendJson(response, 401, { success: false, message: "Password non corretta." });
+          return;
+        }
+        const token = crypto.randomBytes(24).toString("hex");
+        sessions.set(token, role);
+        sendJson(response, 200, { success: true, token, role });
+        return;
+      }
+      const token = request.headers["x-auth-token"];
+      const role = typeof token === "string" ? sessions.get(token) : undefined;
+      if (!role) {
+        sendJson(response, 401, { success: false, message: "Accesso richiesto." });
+        return;
+      }
+      if (pathname === "/api/auth/me") {
+        sendJson(response, 200, { success: true, role });
+        return;
+      }
+      if (pathname === "/api/auth/verify") {
+        if (role !== "admin" || !passwordMatches(input.password)) {
+          sendJson(response, 403, { success: false, message: "Password non corretta." });
+          return;
+        }
+        sendJson(response, 200, { success: true });
+        return;
+      }
+      if (role === "operator") {
+        const normalized = pathname.replace("/api/qgrind-data/", "/api/data/").replace("/api/qgrind/", "/api/machine/");
+        if (!OPERATOR_ROUTES.has(normalized)) {
+          sendJson(response, 403, { success: false, message: "Operazione non consentita all'operatore." });
+          return;
+        }
+      }
       if (pathname.startsWith("/api/statemonitor/")) {
         const address = request.socket.remoteAddress;
         if (address !== "127.0.0.1" && address !== "::1" && address !== "::ffff:127.0.0.1") {
@@ -315,6 +366,14 @@ export async function startServer(options: StartServerOptions = {}) {
             ordine: text(input.ordine),
             qta: text(input.qtaRichiesta ?? input.qta),
           });
+          result = { success: true };
+          break;
+        }
+        case "/api/data/set-preparation": {
+          if (!Array.isArray(input.names) || input.names.some((name) => typeof name !== "string")) {
+            throw new Error("Registrazioni non valide.");
+          }
+          store.setPreparation(input.names as string[], typeof input.target === "string" ? input.target : "");
           result = { success: true };
           break;
         }

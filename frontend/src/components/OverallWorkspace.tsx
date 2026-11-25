@@ -107,7 +107,7 @@ export function OverallWorkspace({ selectedMachine, onSelectMachine, selectedJob
           {snapshot?.errors.map((error) => <ErrorBanner key={error.source} message={`${mikron.label} · ${error.source}: ${error.message}`} />)}
           {truncated && <ErrorBanner tone="warning" message="Mikron: storico limitato alle ultime 5000 registrazioni per tabella; le associazioni potrebbero non essere disponibili." />}
           {((deltaData.loading && !deltaData.error) || (qgrindData.loading && !qgrindData.error) || mikronLoading) && <p className="text-sm text-muted">Caricamento dati macchine…</p>}
-          <AnalysisJobsList rows={rows} formatDuration={formatSMDuration} showMachine searchable
+          <AnalysisJobsList rows={rows} formatDuration={formatSMDuration} showMachine searchable machineUsage
             onOpenJob={(row) => onSelectJob({ machineId: row.machineId, jobId: row.jobId })} />
         </div>
         </div>

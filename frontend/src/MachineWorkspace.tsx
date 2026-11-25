@@ -6,14 +6,18 @@ import { ErrorBanner } from "./components/ErrorBanner";
 import { MachineStatusPanel } from "./components/MachineStatusPanel";
 import { MesWritePanel } from "./components/MesWritePanel";
 import { JobsPanel } from "./components/JobsPanel";
+import { UnassignedPanel } from "./components/UnassignedPanel";
+import { useCanEdit } from "./lib/auth";
 
 type Props = {
   config: MachineConfig;
   tab: Tab;
   machine: ReturnType<typeof useMachine>;
+  onOpenUnassigned?: () => void;
 };
 
 function ControlTab({ config, machine }: Omit<Props, "tab">) {
+  const canEdit = useCanEdit();
   const [numeroOrdine, setNumeroOrdine] = useState("");
   const [Lavorazione, setLavorazione] = useState("");
   const [quantita, setQuantita] = useState("");
@@ -45,7 +49,7 @@ function ControlTab({ config, machine }: Omit<Props, "tab">) {
         isConnected={machine.isConnected}
         showCycleSignals={config.hasCycleSignals}
       />
-      <MesWritePanel
+      {canEdit && <MesWritePanel
         isConnected={machine.isConnected}
         machineRunning={
           config.lockWhileRunning && machine.isConnected && Boolean(machine.machineData?.stato)
@@ -60,13 +64,14 @@ function ControlTab({ config, machine }: Omit<Props, "tab">) {
         onSubmit={handleWriteSubmit}
         channel={config.writeChannel}
         queueMode={config.id === "delta"}
-      />
+      />}
     </div>
   );
 }
 
 /** Header and content of one machine: identical for every machine, only the config differs. */
-export function MachineWorkspace({ config, tab, machine }: Props) {
+export function MachineWorkspace({ config, tab, machine, onOpenUnassigned }: Props) {
+  const canEdit = useCanEdit();
   const { isConnected, reconnecting, backendOffline, statusError, error, unassignedRunning, syncError } = machine;
 
   const bannerMessage = backendOffline
@@ -83,7 +88,7 @@ export function MachineWorkspace({ config, tab, machine }: Props) {
           <p className="text-[11px] text-muted">{config.label} · {config.subtitle}</p>
         </div>
 
-        <ConnectionPanel
+        {canEdit && <ConnectionPanel
           isConnected={isConnected}
           reconnecting={reconnecting}
           ipAddress={machine.ipAddress}
@@ -94,7 +99,7 @@ export function MachineWorkspace({ config, tab, machine }: Props) {
           onConnect={() => machine.connect(machine.ipAddress)}
           onDisconnect={machine.disconnect}
           portLabel={config.portLabel}
-        />
+        />}
       </header>
 
       <main className="flex-1 p-4">
@@ -117,6 +122,7 @@ export function MachineWorkspace({ config, tab, machine }: Props) {
             <JobsPanel
               dataApi={config.dataApi}
               machineName={config.label}
+              onOpenUnassigned={onOpenUnassigned}
               addJob={{
                 blockedReason: !isConnected
                   ? "Collega la macchina per aggiungere una Lavorazione."
@@ -126,6 +132,8 @@ export function MachineWorkspace({ config, tab, machine }: Props) {
                 onAdd: machine.writeJobData,
               }}
             />
+          ) : tab === "unassigned" ? (
+            <UnassignedPanel dataApi={config.dataApi} />
           ) : (
             <ControlTab config={config} machine={machine} />
           )}

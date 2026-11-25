@@ -127,7 +127,7 @@ export function buildSMJobEvents(snapshot: SMSnapshot): SMJobEvent[] {
 
 export type SMJobDurations = { started: number; preparation: number; production: number; total: number };
 
-export function jobStateDurations(snapshot: SMSnapshot, events: SMJobEvent[], period?: { from: number; to: number }): Map<string, SMJobDurations> {
+export function jobStateDurations(snapshot: SMSnapshot, events: SMJobEvent[], period?: { from: number; to: number }, now = Date.now()): Map<string, SMJobDurations> {
   const times = new Map<string, SMJobDurations>();
   if (snapshot.errors.some((error) => error.source === "jobs" || error.source === "history")) return times;
   const byJob = new Map<string, SMJobEvent[]>();
@@ -142,11 +142,13 @@ export function jobStateDurations(snapshot: SMSnapshot, events: SMJobEvent[], pe
       const time = ordered[i].time;
       const states = new Set<string>();
       while (i < ordered.length && ordered[i].time === time) states.add(ordered[i++].state);
-      if (states.size !== 1 || i >= ordered.length) continue;
+      if (states.size !== 1) continue;
       const state = states.values().next().value;
       const field = state === "STARTED" ? "started" : state === "MOUNT" ? "preparation" : state === "IN_PROGRESS" ? "production" : null;
       if (!field) continue;
-      const elapsed = Math.max(0, Math.min(ordered[i].time, period?.to ?? Infinity) - Math.max(time, period?.from ?? -Infinity));
+      // An open (latest) state keeps counting up to now.
+      const end = i < ordered.length ? ordered[i].time : now;
+      const elapsed = Math.max(0, Math.min(end, period?.to ?? Infinity) - Math.max(time, period?.from ?? -Infinity));
       if (!elapsed) continue;
       const totals = times.get(key) ?? { started: 0, preparation: 0, production: 0, total: 0 };
       totals[field] += elapsed;
@@ -243,7 +245,7 @@ export function activeSMJob(jobs: SMJob[]): SMJob | null | undefined {
   return active.length > 1 ? undefined : active[0] ?? null;
 }
 
-export function smSegments(snapshot: SMSnapshot, jobs: SMJob[], jobEvents = buildSMJobEvents(snapshot)): SMStateSegment[] {
+export function smSegments(snapshot: SMSnapshot, jobs: SMJob[], jobEvents = buildSMJobEvents(snapshot), now = Date.now()): SMStateSegment[] {
   if (snapshot.errors.some((error) => ["state", "jobs", "history"].includes(error.source))) return [];
   type Event = { time: number; kind: "state" | "job"; state: string; key?: string };
   const events: Event[] = [];
@@ -282,7 +284,8 @@ export function smSegments(snapshot: SMSnapshot, jobs: SMJob[], jobEvents = buil
       else if (!state || !inactiveStates.has(state)) uncertain.add(key);
       jobEvidence = true;
     }
-    const next = events[i]?.time;
+    // The last state is still ongoing (no later event yet): count it up to now.
+    const next = events[i]?.time ?? (now > time ? now : undefined);
     if (!machineState || next === undefined || next <= time) continue;
     const jobKey = !truncated && jobEvidence && uncertain.size === 0 && active.size === 1 ? active.keys().next().value ?? null : null;
     const jobState = jobKey ? active.get(jobKey) ?? null : null;

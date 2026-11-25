@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { ArrowLeft, ChevronDown, ChevronUp, ClipboardList, FileDown, ListOrdered, Pencil, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronUp, ClipboardList, FileDown, Inbox, ListOrdered, Pencil, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
 import { AddJobDialog, type AddJobValues } from "./AddJobDialog";
 import { QueueOrderDialog } from "./QueueOrderDialog";
 import { downloadJobPdf } from "../lib/jobReport";
 import { useJobs, isExcess } from "../hooks/useJobs";
+import { useCanEdit } from "../lib/auth";
 import { useTimeline } from "../hooks/useTimeline";
 import { PieChart } from "./PieChart";
 import { stateColors, statePieSlices } from "../lib/machineStatePie";
@@ -213,7 +214,7 @@ function EditJobDialog({
   );
 }
 
-function PasswordDialog({
+export function PasswordDialog({
   title,
   message,
   confirmLabel,
@@ -282,21 +283,26 @@ export function JobsPanel({
   addJob,
   initialSelected = null,
   onBack,
+  onOpenUnassigned,
 }: {
   dataApi: string;
   machineName: string;
   initialSelected?: string | null;
   onBack?: () => void;
+  onOpenUnassigned?: () => void;
   addJob?: {
     blockedReason: string | null;
     onAdd: (values: AddJobValues) => Promise<{ success: boolean; message?: string }>;
   };
 }) {
   const [addOpen, setAddOpen] = useState(false);
+  const canEdit = useCanEdit();
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(initialSelected);
   const [chartOpen, setChartOpen] = useState(false);
-  const { result, error, deleteJob, resetJob, editJob, toggleCycleProduction, setQueueOrder, resetQueueOrder } = useJobs(dataApi, search, selected);
+  const { result, error, deleteJob, resetJob, editJob, toggleCycleProduction, setQueueOrder,   resetQueueOrder } = useJobs(dataApi, search, selected);
+  const assignedJobs = (result?.jobs ?? []).filter((job) => !job.unassigned);
+  const unassignedCount = (result?.jobs ?? []).length - assignedJobs.length;
   const [queueOpen, setQueueOpen] = useState(false);
   const queueItems = (result?.jobs ?? [])
     .filter((j) => j.queuePosition > 0)
@@ -401,6 +407,7 @@ export function JobsPanel({
                 >
                   <FileDown size={15} /> PDF
                 </button>
+                {canEdit && (<>
                 <button
                   type="button"
                   onClick={() => setEditing(summary)}
@@ -416,6 +423,7 @@ export function JobsPanel({
                 >
                   <RotateCcw size={15} /> Azzera
                 </button>
+                </>)}
               </div>
             </div>
 
@@ -489,6 +497,7 @@ export function JobsPanel({
                           <td className="py-2 px-1 text-center">
                             <button
                               type="button"
+                              disabled={!canEdit}
                               onClick={async (e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
@@ -580,7 +589,7 @@ export function JobsPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          {addJob && (
+          {addJob && canEdit && (
             <button
               type="button"
               disabled={!!addJob.blockedReason}
@@ -610,6 +619,19 @@ export function JobsPanel({
       {addOpen && addJob && <AddJobDialog onClose={() => setAddOpen(false)} onSubmit={addJob.onAdd} />}
 
       {error && <p className="text-sm text-red-700">{error}</p>}
+      {onOpenUnassigned && canEdit && unassignedCount > 0 && (
+        <button
+          type="button"
+          onClick={onOpenUnassigned}
+          className="flex items-center gap-3 w-full text-left bg-yellow-400/10 hover:bg-yellow-400/20 border border-yellow-400/50 rounded-xl px-4 py-3 transition-colors cursor-pointer"
+        >
+          <Inbox size={20} className="text-yellow-700 shrink-0" />
+          <span className="flex-1 text-sm">
+            <b>{unassignedCount}</b> {unassignedCount === 1 ? "registrazione" : "registrazioni"} senza commessa da gestire
+          </span>
+          <span className="text-xs font-semibold text-muted">Gestisci →</span>
+        </button>
+      )}
       {queueItems.length > 1 && (
         <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-line rounded-lg px-3 py-2 text-xs text-muted">
           <span className="inline-flex items-center gap-2">
@@ -622,7 +644,7 @@ export function JobsPanel({
             </span>
             {hasManual ? "Coda impostata da te." : "La Lavorazione più vecchia da finire è la prima."}
           </span>
-          <button
+          {canEdit && <button
             type="button"
             disabled={!!search}
             title={search ? "Svuota la ricerca per modificare l'ordine" : undefined}
@@ -630,7 +652,7 @@ export function JobsPanel({
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-line bg-white text-ink font-semibold hover:bg-canvas cursor-pointer disabled:opacity-40 disabled:cursor-default"
           >
             <ListOrdered size={13} /> Gestisci ordine
-          </button>
+          </button>}
         </div>
       )}
       {queueOpen && (
@@ -663,7 +685,7 @@ export function JobsPanel({
       )}
       {!result ? (
         <p className="text-sm text-muted">Caricamento…</p>
-      ) : result.jobs.length === 0 ? (
+      ) : assignedJobs.length === 0 ? (
         <div className="bg-white rounded-xl border border-line p-8 text-center text-sm text-muted shadow-xs">
           {search
             ? "Nessuna Lavorazione corrisponde alla ricerca."
@@ -685,7 +707,7 @@ export function JobsPanel({
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {result.jobs.map((job) => {
+              {assignedJobs.map((job) => {
                 const inQueue = job.queuePosition > 0;
                 const rowColor = job.unassigned
                   ? "bg-yellow-400/10 hover:bg-yellow-400/20"
@@ -745,6 +767,7 @@ export function JobsPanel({
                   </td>
                   <td className="px-3 py-3 text-muted whitespace-nowrap">{fmtDate(job.lastSeen)}</td>
                   <td className="px-2 py-3 text-right whitespace-nowrap">
+                    {canEdit && (<>
                     <button
                       type="button"
                       title="Modifica Lavorazione"
@@ -769,6 +792,7 @@ export function JobsPanel({
                     >
                       <Trash2 size={15} />
                     </button>
+                    </>)}
                   </td>
                 </tr>
                 );

@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, ClipboardList, Gauge, Layers } from "lucide-react";
+import { ChevronDown, ChevronRight, ClipboardList, Gauge, Layers, LogOut } from "lucide-react";
 import { useMachine } from "./hooks/useMachine";
 import { useExcessCount } from "./hooks/useJobs";
 import { machines, type JobTarget, type MachineId, type Tab } from "./machines";
 import { MachineWorkspace } from "./MachineWorkspace";
 import { StateMonitorWorkspace } from "./components/StateMonitorWorkspace";
 import { OverallWorkspace } from "./components/OverallWorkspace";
+import { useRole } from "./lib/auth";
 
 const tabs = [
   { id: "control", label: "Controllo", icon: Gauge },
@@ -14,7 +15,8 @@ const tabs = [
 
 const [delta, qgrind, mikron] = machines;
 
-export function App() {
+export function App({ onLogout }: { onLogout: () => void }) {
+  const role = useRole();
   // Both links stay alive in the background; the sidebar only chooses what is shown.
   const connections = {
     delta: useMachine(delta.api, delta.defaultIp, delta.defaultPort),
@@ -62,7 +64,7 @@ export function App() {
           setOverall(false);
         }}
         className={`flex items-center gap-3 px-3.5 py-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
-          !overall && active === id && tab === tabId
+          !overall && active === id && (tab === tabId || (tabId === "jobs" && tab === "unassigned"))
             ? "bg-brand-500 text-white"
             : "text-white/70 hover:bg-sidebar-soft hover:text-white"
         }`}
@@ -123,7 +125,13 @@ export function App() {
           {mikronOpen && tabButtons("mikron")}
         </nav>
 
-        {!overall && <div className="mt-auto m-4 p-4 rounded-lg bg-sidebar-soft border border-white/10">
+        <div className="mt-auto m-4 mb-2 flex items-center justify-between gap-2 text-xs text-white/70">
+          <span>{role === "admin" ? "Amministratore" : "Operatore"}</span>
+          <button type="button" onClick={onLogout} className="inline-flex items-center gap-1 font-semibold hover:text-white cursor-pointer">
+            <LogOut size={14} /> Esci
+          </button>
+        </div>
+        {!overall && <div className="m-4 mt-0 p-4 rounded-lg bg-sidebar-soft border border-white/10">
           <div className="flex items-center gap-2 text-xs font-semibold">
             <span className={`w-2 h-2 rounded-full shrink-0 ${linkDot}`} />
             {linkLabel}
@@ -136,7 +144,7 @@ export function App() {
 
       <div className="flex-1 min-w-0 flex flex-col">
         {overall ? <OverallWorkspace selectedMachine={overallMachine} onSelectMachine={setOverallMachine} selectedJob={overallJob} onSelectJob={setOverallJob} /> : machine
-          ? <MachineWorkspace key={active} config={config} tab={tab} machine={machine} />
+          ? <MachineWorkspace key={active} config={config} tab={tab} machine={machine} onOpenUnassigned={() => setTab("unassigned")} />
           : <StateMonitorWorkspace machineName={config.label} tab={tab} />}
 
         <footer className="border-t border-line bg-white px-4 py-1.5 text-center text-[11px] text-muted">

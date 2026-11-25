@@ -5,11 +5,12 @@ import { activeSMJob, buildSMJobEvents, buildSMJobs, formatSMDuration, jobLabel,
 import { downloadPdf } from "../lib/pdf";
 import { AddJobDialog, type AddJobValues } from "./AddJobDialog";
 import { ErrorBanner } from "./ErrorBanner";
+import { useCanEdit } from "../lib/auth";
 import { PieChart } from "./PieChart";
 import { AnalysisPeriodFilter } from "./AnalysisPeriodFilter";
 import { AnalysisJobsList } from "./AnalysisJobsList";
 import type { TimeSelection } from "../hooks/useTimeline";
-import { attributedStateMonitorSegments, stateColors, stateMonitorAnalysisRows, stateMonitorDurations, statePieSlices } from "../lib/machineStatePie";
+import { attributedStateMonitorSegments, stateColors, stateMonitorAnalysisRows, stateMonitorDurations, stateBreakdownSlices, statePieSlices, type BreakdownState } from "../lib/machineStatePie";
 import { MesWritePanel } from "./MesWritePanel";
 import { StatusRow } from "./StatusRow";
 import type { StateMonitorAdvanced } from "./StateMonitorAdvancedFields";
@@ -85,6 +86,7 @@ export function StateMonitorWorkspace({ machineName, tab, embedded = false, init
   const [successMessage, setSuccessMessage] = useState<{ text: string } | null>(null);
   const [analysisExpanded, setAnalysisExpanded] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const canEdit = useCanEdit();
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(initialSelected);
   const [chartOpen, setChartOpen] = useState(false);
@@ -286,11 +288,11 @@ export function StateMonitorWorkspace({ machineName, tab, embedded = false, init
             </div>
             <p className="text-xs text-muted mt-3">Stato registrato: {date(smTime(latestState?.timestamp))} · Connessione registrata: {date(smTime(connection?.timestamp))}.</p>
           </section>
-          <MesWritePanel isConnected={!!snapshot && !snapshot.importIssue} machineRunning={false} blockedReason={blockedReason}
+          {canEdit && <MesWritePanel isConnected={!!snapshot && !snapshot.importIssue} machineRunning={false} blockedReason={blockedReason}
             numeroOrdine="" onNumeroOrdineChange={() => {}} Lavorazione={number} onLavorazioneChange={setNumber}
             quantita={quantity} onQuantitaChange={setQuantity} writeStatus={null} onSubmit={(event) => void submitControl(event)}
             channel="StateMonitor" busy={busy}
-            stateMonitor={{ workstep, batch, batchQuantity, itemName, allowLegacyRetry: uncertainSend, advanced, onWorkstepChange: setWorkstep, onBatchChange: setBatch, onBatchQuantityChange: setBatchQuantity, onItemNameChange: setItemName, onAdvancedChange: setAdvanced }} />
+            stateMonitor={{ workstep, batch, batchQuantity, itemName, allowLegacyRetry: uncertainSend, advanced, onWorkstepChange: setWorkstep, onBatchChange: setBatch, onBatchQuantityChange: setBatchQuantity, onItemNameChange: setItemName, onAdvancedChange: setAdvanced }} />}
           <section className={`${card} min-w-0`}>
             <h2 className="text-sm font-bold">Stati e messaggi macchina</h2>
             <p className="text-xs text-muted mt-1 mb-3">Registrazioni riportate da StateMonitor; i messaggi non indicano necessariamente allarmi attivi.</p>
@@ -370,7 +372,7 @@ export function StateMonitorWorkspace({ machineName, tab, embedded = false, init
         ) : (
           <section className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-3"><ClipboardList className="text-brand-600" size={20} /><div><h2 className="text-base font-bold">Lavorazioni</h2><p className="text-xs text-muted">Dati e risposte StateMonitor · {jobs.length} totali</p></div></div>
-              <div className="flex gap-2"><button type="button" disabled={!snapshot || !!snapshot.importIssue || !!blockedReason} title={blockedReason ?? snapshot?.importIssue ?? undefined} onClick={() => setAddOpen(true)} className="flex items-center gap-1 bg-brand-500 text-white px-3 py-2 rounded-lg text-sm font-semibold disabled:opacity-40"><Plus size={15} /> Aggiungi Lavorazione</button>
+              <div className="flex gap-2">{canEdit && <button type="button" disabled={!snapshot || !!snapshot.importIssue || !!blockedReason} title={blockedReason ?? snapshot?.importIssue ?? undefined} onClick={() => setAddOpen(true)} className="flex items-center gap-1 bg-brand-500 text-white px-3 py-2 rounded-lg text-sm font-semibold disabled:opacity-40"><Plus size={15} /> Aggiungi Lavorazione</button>}
                 <input type="search" aria-label="Cerca Lavorazione" placeholder="Cerca Lavorazione..." value={search} onChange={(event) => setSearch(event.target.value)} className="border border-line bg-white rounded-lg px-3 py-2 text-sm" /></div></div>
             {blockedReason && <p className="text-xs font-semibold text-amber-900">{blockedReason}</p>}
             <p className="text-xs text-muted">Modifica, eliminazione, azzeramento e riordino non sono disponibili qui: gestiscili in StateMonitor.</p>
@@ -403,15 +405,15 @@ export function StateMonitorWorkspace({ machineName, tab, embedded = false, init
           </div>
           <div className={card}>
             <h3 className="text-xs font-bold uppercase tracking-wide text-muted mb-3">Stato macchina · periodo selezionato</h3>
-            <PieChart compact label={`Stato macchina ${machineName}`} slices={statePieSlices([
-              { label: "PRODUZIONE", color: stateColors.run, duration: stateTotals.run },
-              { label: "START", color: stateColors.started, duration: stateTotals.started },
-              { label: "PREPARAZIONE", color: stateColors.preparation, duration: stateTotals.preparation },
-              { label: "NON IN USO", color: stateColors.stop, duration: stateTotals.stop },
-            ].filter((state) => state.duration > 0), duration)} />
+            <PieChart breakdown compact label={`Stato macchina ${machineName}`} slices={stateBreakdownSlices(analysisRows, duration, ([
+              { id: "run", label: "PRODUZIONE", color: stateColors.run },
+              { id: "started", label: "START", color: stateColors.started },
+              { id: "preparation", label: "PREPARAZIONE", color: stateColors.preparation },
+              { id: "stop", label: "NON IN USO", color: stateColors.stop },
+            ] as (BreakdownState & { id: keyof typeof stateTotals })[]).filter((state) => stateTotals[state.id] > 0))} />
             <p className="text-xs text-muted mt-3">STARTED e MOUNT verificati indicano start e preparazione; IDLE indica macchina non in uso, non necessariamente spenta.</p>
           </div>
-          <AnalysisJobsList rows={analysisRows} formatDuration={duration} onOpenJob={onOpenJob ? (item) => onOpenJob(item.jobId) : undefined} />
+          <AnalysisJobsList searchable rows={analysisRows} formatDuration={duration} onOpenJob={onOpenJob ? (item) => onOpenJob(item.jobId) : undefined} />
           <p className="text-xs text-muted">Le commesse precedenti possono contenere nomi pezzo o essere vuote.</p>
         </section>}
       </div></Container>

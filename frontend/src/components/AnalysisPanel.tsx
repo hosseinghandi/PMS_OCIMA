@@ -4,9 +4,10 @@ import { downloadPeriodReport } from "../lib/jobReport";
 import { PieChart } from "./PieChart";
 import { AnalysisPeriodFilter } from "./AnalysisPeriodFilter";
 import { AnalysisJobsList } from "./AnalysisJobsList";
-import { stateColors, statePieSlices, timelineAnalysisRows, timelineStateDurations } from "../lib/machineStatePie";
+import { stateBreakdownSlices, timelineAnalysisRows } from "../lib/machineStatePie";
 import { formatDuration as fmtDuration } from "../lib/duration";
 import { useTimeline, type TimeSelection } from "../hooks/useTimeline";
+import { useCanEdit } from "../lib/auth";
 import type { Timeline } from "../types/types";
 
 const fmtMb = (bytes: number) => (bytes / 1024 / 1024).toFixed(2);
@@ -81,12 +82,13 @@ function AvailableData({ dataApi, machineName, timeline, selection, onChange }: 
 export function AnalysisPanel({ dataApi, machineName, onOpenJob }: { dataApi: string; machineName: string; onOpenJob?: (jobId: string) => void }) {
   const [selection, setSelection] = useState<TimeSelection>(NO_FILTER);
   const { timeline, error, clear, loading } = useTimeline(dataApi, selection);
+  const canEdit = useCanEdit();
 
   const oldest = timeline?.storage.oldest ?? null;
   const newest = timeline?.storage.newest ?? null;
   const hasData = oldest !== null && newest !== null && newest > oldest;
 
-  const totals = useMemo(() => timelineStateDurations(timeline?.jobs ?? []), [timeline]);
+  const rows = useMemo(() => timelineAnalysisRows(timeline?.jobs ?? []), [timeline]);
 
   return (
     <section className="flex flex-col gap-3">
@@ -100,14 +102,14 @@ export function AnalysisPanel({ dataApi, machineName, onOpenJob }: { dataApi: st
             <p className="text-xs text-muted">Stato della macchina · live</p>
           </div>
         </div>
-        <button
+        {canEdit && <button
           onClick={() => {
             if (window.confirm("Azzerare tutti i dati registrati?")) void clear();
           }}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-red-600 hover:bg-red-50 cursor-pointer"
         >
           <RotateCcw size={15} /> Azzera dati
-        </button>
+        </button>}
       </div>
 
       {error && <p className="text-sm text-red-700">{error}</p>}
@@ -121,15 +123,11 @@ export function AnalysisPanel({ dataApi, machineName, onOpenJob }: { dataApi: st
       ) : (
         <div className={`${card} p-4`}>
           <h3 className="text-xs font-bold uppercase tracking-wide text-muted mb-3">Stato macchina · periodo selezionato</h3>
-          <PieChart compact label={`Stato macchina ${machineName}`} slices={statePieSlices([
-            { label: "RUN", color: stateColors.run, duration: totals.run },
-            { label: "NON IN USO", color: stateColors.stop, duration: totals.stop },
-            { label: "ERRORE", color: stateColors.alarm, duration: totals.alarm },
-          ], fmtDuration)} />
+          <PieChart breakdown compact label={`Stato macchina ${machineName}`} slices={stateBreakdownSlices(rows, fmtDuration)} />
           <p className="text-xs text-muted mt-3">Percentuali sul tempo registrato; gli intervalli senza dati non sono inclusi.</p>
         </div>
       )}
-      {hasData && !loading && <AnalysisJobsList formatDuration={fmtDuration} rows={timelineAnalysisRows(timeline?.jobs ?? [])} onOpenJob={onOpenJob ? (item) => onOpenJob(item.jobId) : undefined} />}
+      {hasData && !loading && <AnalysisJobsList searchable formatDuration={fmtDuration} rows={rows} onOpenJob={onOpenJob ? (item) => onOpenJob(item.jobId) : undefined} />}
     </section>
   );
 }

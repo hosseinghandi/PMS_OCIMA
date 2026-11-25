@@ -1,10 +1,11 @@
 export type MachineId = "delta" | "qgrind" | "mikron";
 export type JobTarget = { machineId: MachineId; jobId: string };
-export type Tab = "control" | "jobs" | "analysis";
+export type Tab = "control" | "jobs" | "unassigned" | "analysis";
 
 export const tabTitles: Record<Tab, string> = {
   control: "Controllo macchina",
   jobs: "Lavorazioni",
+  unassigned: "Senza commessa",
   analysis: "Analisi dati",
 };
 

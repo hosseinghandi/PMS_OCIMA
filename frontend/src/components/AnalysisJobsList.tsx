@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { ArrowRight } from "lucide-react";
 import type { MachineId } from "../machines";
-import { stateColors } from "../lib/machineStatePie";
+import { PieChart } from "./PieChart";
+import { stateColors, statePieSlices } from "../lib/machineStatePie";
+
+const machineColors = ["#4f8fc0", "#e0a458", "#8b7fc7", "#5fb3a1", "#c97b9b", "#a3b565"];
 
 export type AnalysisJobRow = {
   jobId: string;
@@ -65,15 +68,17 @@ function GaugeRow<T extends AnalysisJobRow>({ item, formatDuration, onOpenJob }:
     : <div className={layout}>{content}</div>;
 }
 
-export function AnalysisJobsList<T extends AnalysisJobRow>({ rows, formatDuration, showMachine = false, searchable = false, onOpenJob }: {
+export function AnalysisJobsList<T extends AnalysisJobRow>({ rows, formatDuration, showMachine = false, searchable = false, machineUsage = false, onOpenJob }: {
   rows: T[];
   formatDuration: (ms: number) => string;
   showMachine?: boolean;
   searchable?: boolean;
+  machineUsage?: boolean;
   onOpenJob?: (row: T) => void;
 }) {
   const [commission, setCommission] = useState("");
   const [job, setJob] = useState("");
+  const [showUsage, setShowUsage] = useState(false);
   const commissionQuery = commission.trim().toLocaleLowerCase("it");
   const jobQuery = job.trim().toLocaleLowerCase("it");
   const CommissionHeading = showMachine ? "h5" : "h4";
@@ -82,8 +87,10 @@ export function AnalysisJobsList<T extends AnalysisJobRow>({ rows, formatDuratio
   const visibleLegend = legend.filter((_, index) =>
     index === 0 || index === 4 || (index === 3 ? hasOtherMachines : hasStateMonitor));
   const groups = new Map<string, Map<string, T[]>>();
+  const usage = new Map<string, number>();
   for (const row of rows) {
     if (!row.commission.toLocaleLowerCase("it").includes(commissionQuery) || !row.job.toLocaleLowerCase("it").includes(jobQuery)) continue;
+    if (row.machine) usage.set(row.machine, (usage.get(row.machine) ?? 0) + row.run + (row.started ?? 0) + (row.preparation ?? 0));
     const machineName = showMachine ? row.machine ?? "" : "";
     const commissions = groups.get(machineName) ?? new Map<string, T[]>();
     const key = row.commission.trim();
@@ -103,6 +110,18 @@ export function AnalysisJobsList<T extends AnalysisJobRow>({ rows, formatDuratio
         <input type="search" placeholder="Cerca Lavorazione..." value={job} onChange={(event) => setJob(event.target.value)}
           className="block w-full mt-1 border border-line rounded-lg px-3 py-2 text-sm" />
       </label>
+    </div>}
+    {machineUsage && <div className="mb-4">
+      <label className="inline-flex items-center gap-2 text-sm font-semibold cursor-pointer">
+        <input type="checkbox" checked={showUsage} onChange={(event) => setShowUsage(event.target.checked)} className="h-4 w-4 accent-brand-600" />
+        Utilizzo macchine
+      </label>
+      {showUsage && <div className="mt-3 rounded-xl border border-line p-4">
+        <h4 className="text-xs font-bold uppercase tracking-wide text-muted mb-1">Utilizzo macchine{commissionQuery || jobQuery ? " · selezione corrente" : " · tutte le Lavorazioni"}</h4>
+        <p className="text-xs text-muted mb-3">Percentuale del tempo di lavoro (run, start, preparazione) svolto da ciascuna macchina.</p>
+        <PieChart compact label="Utilizzo macchine" slices={statePieSlices([...usage.entries()].filter(([, duration]) => duration > 0)
+          .map(([label, duration], index) => ({ label, color: machineColors[index % machineColors.length], duration })), formatDuration)} />
+      </div>}
     </div>}
     {!groups.size ? <p className="text-sm text-muted">{commissionQuery || jobQuery ? "Nessuna Lavorazione corrispondente." : "Nessuna Lavorazione nel periodo."}</p> : <>
       <div aria-label="Legenda stati" className="mb-5 flex flex-wrap gap-x-5 gap-y-2 rounded-lg bg-canvas px-4 py-3">

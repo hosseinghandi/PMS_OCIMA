@@ -107,5 +107,13 @@ export function useJobs(dataApi: string, search: string, selected: string | null
     setReloadKey((key) => key + 1);
   }, [dataApi]);
 
-  return { result, error, deleteJob, resetJob, editJob, toggleCycleProduction, setQueueOrder, resetQueueOrder };
+  const setPreparation = useCallback(
+    async (names: string[], target: string) => {
+      await post(dataApi, "set-preparation", { names, target });
+      setReloadKey((key) => key + 1);
+    },
+    [dataApi],
+  );
+
+  return { result, error, deleteJob, resetJob, editJob, toggleCycleProduction, setQueueOrder, resetQueueOrder, setPreparation };
 }

@@ -1,5 +1,6 @@
-import type { FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { CheckCircle2, FileText, Send } from "lucide-react";
+import { WriteConfirmDialog } from "./WriteConfirmDialog";
 import { StateMonitorAdvancedFields, type StateMonitorAdvanced } from "./StateMonitorAdvancedFields";
 
 type MesWritePanelProps = {
@@ -81,6 +82,15 @@ export function MesWritePanel({
   stateMonitor,
 }: MesWritePanelProps) {
   const locked = !isConnected || machineRunning || busy || Boolean(blockedReason);
+  const [pending, setPending] = useState<FormEvent<HTMLFormElement> | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const requestWrite = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!/^A/i.test(Lavorazione.trim())) return setFormError("Il nome della Lavorazione deve iniziare con la lettera A.");
+    setFormError(null);
+    setPending(event);
+  };
+  const normalizedName = `A${Lavorazione.trim().slice(1)}`;
   return (
     <section className="bg-white border border-line rounded-xl p-4 shadow-sm">
       <div>
@@ -94,7 +104,7 @@ export function MesWritePanel({
           </div>
         </div>
 
-        <form onSubmit={onSubmit} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <form onSubmit={requestWrite} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           {!stateMonitor && <MesField
             label="Numero Commessa"
             value={numeroOrdine}
@@ -105,9 +115,9 @@ export function MesWritePanel({
           <MesField
             label="Lavorazione"
             value={Lavorazione}
-            onChange={onLavorazioneChange}
+            onChange={(value) => onLavorazioneChange(value.replace(/\s/g, "").replace(/^a/, "A"))}
             disabled={locked}
-            placeholder="es. CMMS-998"
+            placeholder="es. A-998"
           />
           {stateMonitor && <>
             <MesField label="Fase di lavoro" value={stateMonitor.workstep} onChange={stateMonitor.onWorkstepChange} disabled={locked} placeholder="es. 10" />
@@ -132,6 +142,10 @@ export function MesWritePanel({
             </div>
           )}
 
+          {formError && (
+            <div role="alert" className="sm:col-span-3 text-xs font-semibold bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-lg">{formError}</div>
+          )}
+
           <button
             type="submit"
             disabled={locked}
@@ -148,6 +162,21 @@ export function MesWritePanel({
           )}
         </form>
       </div>
+      {pending && (
+        <WriteConfirmDialog
+          lavorazione={normalizedName}
+          quantita={quantita.trim()}
+          details={[
+            ...(numeroOrdine.trim() && !stateMonitor ? [{ label: "Numero Commessa", value: numeroOrdine.trim() }] : []),
+            ...(stateMonitor ? [{ label: "Commessa", value: stateMonitor.itemName }, { label: "Fase", value: stateMonitor.workstep }, { label: "Lotto", value: stateMonitor.batch }] : []),
+          ]}
+          onClose={() => setPending(null)}
+          onConfirm={async () => {
+            onSubmit(pending);
+            setPending(null);
+          }}
+        />
+      )}
 
       <div className="mt-3 pt-2 border-t border-line text-[11px] text-muted flex justify-between">
         <span>{channel}</span>

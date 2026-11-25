@@ -467,7 +467,20 @@ export class DataStore {
         ? { manualOrder: old?.manualOrder ?? target?.manualOrder }
         : {}),
       ...(!renamed && old?.unassigned ? { unassigned: true } : {}),
+      ...(!renamed && old?.preparationFor ? { preparationFor: old.preparationFor } : {}),
     };
+    this.saveJobMeta();
+  }
+
+  /** Marks registrations without Lavorazione as setup time of `target`; an empty target clears the mark. */
+  setPreparation(names: string[], target: string): void {
+    const clean = target.trim().slice(0, 64);
+    for (const name of names) {
+      const meta = this.jobMeta[name];
+      if (!meta?.unassigned) continue;
+      if (clean) meta.preparationFor = clean;
+      else delete meta.preparationFor;
+    }
     this.saveJobMeta();
   }
 

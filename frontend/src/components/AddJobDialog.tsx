@@ -2,6 +2,7 @@ import { useEffectEvent, useId, useLayoutEffect, useRef, useState, type FormEven
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { StateMonitorAdvancedFields, type StateMonitorAdvanced } from "./StateMonitorAdvancedFields";
+import { WriteConfirmDialog } from "./WriteConfirmDialog";
 
 export interface AddJobValues {
   numeroOrdine: string;
@@ -36,6 +37,7 @@ export function AddJobDialog({
   const [itemName, setItemName] = useState("");
   const [advanced, setAdvanced] = useState<StateMonitorAdvanced>({ priority: "", plannedStart: "", latestEnd: "", description: "" });
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const panelRef = useRef<HTMLFormElement>(null);
   const busyRef = useRef(false);
@@ -81,30 +83,39 @@ export function AddJobDialog({
     };
   }, []);
 
-  const submit = async (event: FormEvent) => {
+  const submit = (event: FormEvent) => {
     event.preventDefault();
     if (busyRef.current) return;
     const name = Lavorazione.trim();
     const qty = quantita.trim();
     if (!name) return setError("Inserisci il nome della Lavorazione.");
+    if (!/^A/i.test(name)) return setError("Il nome della Lavorazione deve iniziare con la lettera A.");
     if (qty && !/^[1-9]\d*$/.test(qty)) return setError("La quantità deve essere un numero intero maggiore di zero.");
     if (stateMonitor && ((!allowLegacyRetry && !itemName.trim()) || !workstep.trim() || !/^\d+$/.test(batch) || !/^[1-9]\d*$/.test(qty) || (batchQuantity && !/^[1-9]\d*$/.test(batchQuantity)))) {
       return setError("Inserisci commessa, fase, lotto e quantità valide.");
     }
+    setError(null);
+    setConfirming(true);
+  };
+
+  const send = async () => {
+    const name = `A${Lavorazione.trim().slice(1)}`;
+    const qty = quantita.trim();
     busyRef.current = true;
     setBusy(true);
-    setError(null);
     try {
       const result = await onSubmit({ numeroOrdine: numeroOrdine.trim(), Lavorazione: name, quantita: qty,
         ...(stateMonitor ? { workstep: workstep.trim(), batch, batchQuantity, itemName: itemName.trim(), advanced } : {}) });
       if (!result.success) throw new Error(result.message || "Invio parametri fallito.");
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Errore.");
       busyRef.current = false;
       setBusy(false);
+      setConfirming(false);
+      setError(err instanceof Error ? err.message : "Errore.");
     }
   };
+
 
   const input =
     "w-full bg-white border border-line rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 disabled:opacity-50";
@@ -122,7 +133,7 @@ export function AddJobDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        onSubmit={(event) => void submit(event)}
+        onSubmit={submit}
         className="w-full max-w-sm max-h-[85vh] overflow-y-auto custom-scrollbar bg-white rounded-xl border border-line shadow-xl p-5 flex flex-col gap-3"
       >
         <div className="flex items-start justify-between gap-3">
@@ -136,7 +147,7 @@ export function AddJobDialog({
         </div>
         <div>
           <label htmlFor="add-lavorazione" className={labelClass}>Lavorazione</label>
-          <input id="add-lavorazione" value={Lavorazione} onChange={(e) => setLavorazione(e.target.value)} disabled={busy} placeholder="es. CMMS-998" className={input} />
+          <input id="add-lavorazione" value={Lavorazione} onChange={(e) => setLavorazione(e.target.value.replace(/\s/g, ""))} disabled={busy} placeholder="es. A-998" className={input} />
         </div>
         {!stateMonitor && <div>
           <label htmlFor="add-ordine" className={labelClass}>Numero Commessa</label>
@@ -164,6 +175,18 @@ export function AddJobDialog({
           </button>
         </div>
       </form>
+      {confirming && (
+        <WriteConfirmDialog
+          lavorazione={`A${Lavorazione.trim().slice(1)}`}
+          quantita={quantita.trim()}
+          details={[
+            ...(numeroOrdine.trim() ? [{ label: "Numero Commessa", value: numeroOrdine.trim() }] : []),
+            ...(stateMonitor ? [{ label: "Commessa", value: itemName.trim() }, { label: "Fase", value: workstep.trim() }, { label: "Lotto", value: batch }] : []),
+          ]}
+          onClose={() => setConfirming(false)}
+          onConfirm={send}
+        />
+      )}
     </div>,
     document.body,
   );

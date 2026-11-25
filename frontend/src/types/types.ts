@@ -43,6 +43,7 @@ export interface Timeline {
 export interface JobSummary {
   Lavorazione: string;
   unassigned: boolean;
+  preparationFor?: string;
   ordine: string;
   qtaRichiesta: string | number;
   qtaProdotta: number;

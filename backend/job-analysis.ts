@@ -10,7 +10,7 @@ const SUSPECT_GAP_MS = 60_000;
 export type JobInfo = { Lavorazione: string; numeroOrdine: string; quantitaRichiesta: string };
 export type JobMeta = Record<
   string,
-  { ordine: string; qta: string; lastSeen: number; addedAt?: number; manualOrder?: number; unassigned?: boolean }
+  { ordine: string; qta: string; lastSeen: number; addedAt?: number; manualOrder?: number; unassigned?: boolean; preparationFor?: string }
 >;
 
 export type JobCycle = {
@@ -37,6 +37,8 @@ export type JobEvent = {
 export type JobSummary = {
   Lavorazione: string;
   unassigned: boolean;
+  // Set on a registration without Lavorazione that the user marked as setup time of that Lavorazione.
+  preparationFor?: string;
   ordine: string;
   qtaRichiesta: string;
   qtaProdotta: number;
@@ -114,6 +116,7 @@ export function analyzeJobs(
         summary: {
           Lavorazione: key,
           unassigned: key === "" || Boolean(meta[key]?.unassigned),
+          ...(meta[key]?.preparationFor ? { preparationFor: meta[key].preparationFor } : {}),
           ordine: meta[key]?.ordine ?? "",
           qtaRichiesta: meta[key]?.qta ?? "",
           qtaProdotta: 0,

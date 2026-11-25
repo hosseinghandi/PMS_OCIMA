@@ -69,3 +69,36 @@ export function statePieSlices(states: StateDuration[], formatDuration: (ms: num
     detail: formatDuration(state.duration),
   }));
 }
+
+const breakdownPalette = ["#4f8fc0", "#e0a458", "#8b7fc7", "#5fb3a1", "#c97b9b", "#a3b565", "#d1705f", "#6f8ea8"];
+// Beyond the base palette, spread hues so every slice stays distinguishable.
+const breakdownColor = (index: number) => index < breakdownPalette.length ? breakdownPalette[index] : `hsl(${Math.round(index * 137.5) % 360} 45% ${index % 2 ? 58 : 48}%)`;
+
+type BreakdownKey = "run" | "stop" | "alarm" | "started" | "preparation";
+type BreakdownRow = { job: string; commission: string } & Partial<Record<BreakdownKey, number | null>>;
+export type BreakdownState = { id: BreakdownKey; label: string; color: string };
+
+export const timelineBreakdownStates: BreakdownState[] = [
+  { id: "run", label: "RUN", color: stateColors.run },
+  { id: "stop", label: "NON IN USO", color: stateColors.stop },
+  { id: "alarm", label: "ERRORE", color: stateColors.alarm },
+];
+
+// One slice per state, each carrying its split by Lavorazione and by Commessa; the first state is selected by default in PieChart.
+export function stateBreakdownSlices(rows: BreakdownRow[], formatDuration: (ms: number) => string, states: BreakdownState[] = timelineBreakdownStates): PieSlice[] {
+  const split = (id: BreakdownKey, by: "job" | "commission") => {
+    const groups = new Map<string, number>();
+    for (const row of rows) {
+      const key = by === "job" ? row.job || "Senza Lavorazione" : row.commission.trim() || "Senza com.";
+      groups.set(key, (groups.get(key) ?? 0) + (row[id] ?? 0));
+    }
+    const entries = [...groups.entries()].filter(([, duration]) => duration > 0).sort((a, b) => b[1] - a[1]);
+    return statePieSlices(entries.map(([label, duration], index) => ({ label, color: breakdownColor(index), duration })), formatDuration);
+  };
+  const totals = states.map((state) => rows.reduce((sum, row) => sum + (row[state.id] ?? 0), 0));
+  return statePieSlices(states.map((state, index) => ({ label: state.label, color: state.color, duration: totals[index] })), formatDuration)
+    .map((slice, index) => ({
+      ...slice, id: states[index].id,
+      breakdowns: [{ key: "job", title: "Per Lavorazione", slices: split(states[index].id, "job") }, { key: "commission", title: "Per Commessa", slices: split(states[index].id, "commission") }],
+    }));
+}
