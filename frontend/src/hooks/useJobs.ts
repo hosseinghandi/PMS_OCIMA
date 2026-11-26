@@ -94,6 +94,19 @@ export function useJobs(dataApi: string, search: string, selected: string | null
     [dataApi],
   );
 
+  const setPreparationThreshold = useCallback(
+    async (Lavorazione: string, preparationThresholdMinutes: number, enabled: boolean) => {
+      await post(dataApi, "set-preparation-threshold", { Lavorazione, preparationThresholdMinutes, enabled });
+      setReloadKey((key) => key + 1);
+    },
+    [dataApi],
+  );
+
+  const applyCycleMerges = useCallback(async (Lavorazione: string, removed: number[][], added: number[][], password: string) => {
+    await post(dataApi, "apply-cycle-merges", { Lavorazione, removed, added, password });
+    setReloadKey((key) => key + 1);
+  }, [dataApi]);
+
   const setQueueOrder = useCallback(
     async (order: string[]) => {
       await post(dataApi, "set-queue-order", { order });
@@ -115,5 +128,5 @@ export function useJobs(dataApi: string, search: string, selected: string | null
     [dataApi],
   );
 
-  return { result, error, deleteJob, resetJob, editJob, toggleCycleProduction, setQueueOrder, resetQueueOrder, setPreparation };
+  return { result, error, deleteJob, resetJob, editJob, toggleCycleProduction, setPreparationThreshold, applyCycleMerges, setQueueOrder, resetQueueOrder, setPreparation };
 }

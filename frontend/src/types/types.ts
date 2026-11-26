@@ -37,7 +37,7 @@ export interface Timeline {
   };
   states: StateSegment[];
   statesTruncated: boolean;
-  jobs: { job: string; ordine: string; runMs: number; alarmMs: number; stopMs: number }[];
+  jobs: { job: string; ordine: string; runMs: number; productionMs: number; preparationMs: number; alarmMs: number; stopMs: number }[];
 }
 
 export interface JobSummary {
@@ -47,6 +47,9 @@ export interface JobSummary {
   ordine: string;
   qtaRichiesta: string | number;
   qtaProdotta: number;
+  preparationThresholdMinutes: number;
+  preparationThresholdEnabled: boolean;
+  preparationMs: number;
   queuePosition: number;
   manual: boolean;
   addedAt: number;
@@ -73,6 +76,8 @@ export interface JobCycle {
   durationMs: number;
   live?: boolean;
   isProduction?: boolean;
+  isPreparation?: boolean;
+  mergeGroup?: number;
   suspect?: boolean;
   stops?: number;
   complete?: boolean;
@@ -85,8 +90,15 @@ export interface JobEvent {
   cycleStart?: number;
 }
 
+export interface CycleMerge {
+  starts: number[];
+  productionCycles: number;
+  durationMs: number;
+  productionEnd: number | null;
+}
+
 export interface JobsResult {
   jobs: JobSummary[];
   totalJobs: number;
-  detail: { summary: JobSummary; cycles: JobCycle[]; events: JobEvent[] } | null;
+  detail: { summary: JobSummary; cycles: JobCycle[]; cycleMerges: CycleMerge[]; events: JobEvent[] } | null;
 }

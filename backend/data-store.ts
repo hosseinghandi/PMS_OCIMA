@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import {
   analyzeJobs,
   type JobInfo,
@@ -56,7 +57,7 @@ export type Timeline = {
   storage: { usedBytes: number; maxBytes: number; totalSamples: number; oldest: number | null; newest: number | null };
   states: StateSegment[];
   statesTruncated: boolean;
-  jobs: { job: string; ordine: string; runMs: number; alarmMs: number; stopMs: number }[];
+  jobs: { job: string; ordine: string; runMs: number; productionMs: number; preparationMs: number; alarmMs: number; stopMs: number }[];
 };
 
 export class BackupManager {
@@ -356,7 +357,7 @@ export class DataStore {
     fs.writeFileSync(this.jobsPath, JSON.stringify(this.jobMeta), "utf8");
   }
 
-  jobs(query: { search?: string; Lavorazione?: string; from?: number; to?: number } = {}): JobsResult {
+  private analysisRows(): { rows: Row[]; live: boolean } {
     const { rows: liveRows, live } = this.liveRows();
     let rows = liveRows;
     const pendingWaitSince = this.pendingWaitSince;
@@ -369,6 +370,11 @@ export class DataStore {
         rows = [...before, wait, ...(last.t > wait.t ? [{ ...wait, t: last.t }] : [])];
       }
     }
+    return { rows, live };
+  }
+
+  jobs(query: { search?: string; Lavorazione?: string; from?: number; to?: number } = {}): JobsResult {
+    const { rows, live } = this.analysisRows();
     const lo = query.from ?? -Infinity;
     const hi = query.to ?? Infinity;
     const inRange = lo === -Infinity && hi === Infinity ? rows : rows.filter((row) => row.t >= lo && row.t <= hi);
@@ -407,6 +413,7 @@ export class DataStore {
     const known = this.jobMeta[Lavorazione];
     if (known) {
       known.lastSeen = Date.now();
+      delete known.cycleMerges;
       this.saveJobMeta();
     }
     return removed;
@@ -437,6 +444,15 @@ export class DataStore {
     const ordine = (changes.ordine ?? old?.ordine ?? "").trim().slice(0, 64);
     const qta = (changes.qta ?? old?.qta ?? "").trim().slice(0, 32);
     const renamed = name !== Lavorazione;
+    const cycleMerges = renamed
+      ? [...(target?.cycleMerges ?? []), ...(old?.cycleMerges ?? [])]
+      : old?.cycleMerges ?? [];
+    if (renamed) {
+      const starts = cycleMerges.flat();
+      if (new Set(starts).size !== starts.length) {
+        throw new Error("Impossibile unire le Lavorazioni: i gruppi di cicli hanno inizi coincidenti.");
+      }
+    }
     if (renamed) {
       this.flush();
       const rows = this.readRows();
@@ -468,6 +484,13 @@ export class DataStore {
         : {}),
       ...(!renamed && old?.unassigned ? { unassigned: true } : {}),
       ...(!renamed && old?.preparationFor ? { preparationFor: old.preparationFor } : {}),
+      ...(old?.preparationThresholdMinutes !== undefined || target?.preparationThresholdMinutes !== undefined
+        ? { preparationThresholdMinutes: old?.preparationThresholdMinutes ?? target?.preparationThresholdMinutes }
+        : {}),
+      ...(old?.preparationThresholdEnabled !== undefined || target?.preparationThresholdEnabled !== undefined
+        ? { preparationThresholdEnabled: old?.preparationThresholdEnabled ?? target?.preparationThresholdEnabled }
+        : {}),
+      ...(cycleMerges.length ? { cycleMerges } : {}),
     };
     this.saveJobMeta();
   }
@@ -502,12 +525,147 @@ export class DataStore {
    * Toggles whether a specific cycle of a Lavorazione is counted as production.
    */
   toggleCycleProduction(Lavorazione: string, cycleStart: number, isProduction: boolean): void {
+    const meta = this.jobMeta[Lavorazione];
+    if (meta?.preparationThresholdEnabled ?? (meta?.preparationThresholdMinutes ?? 0) > 0) {
+      const cycle = this.jobs({ Lavorazione }).detail?.cycles.find((item) => item.start === cycleStart);
+      if (!cycle) throw new Error("Ciclo non disponibile. Aggiorna la Lavorazione.");
+      if (!cycle.live && cycle.durationMs < (meta?.preparationThresholdMinutes ?? 0) * 60_000) {
+        throw new Error("Il ciclo è classificato dalla condizione di preparazione.");
+      }
+    }
     if (!this.cycleProduction[Lavorazione]) {
       this.cycleProduction[Lavorazione] = {};
     }
     const key = String(cycleStart);
     this.cycleProduction[Lavorazione][key] = isProduction;
     this.saveCycleProduction();
+  }
+
+  private saveCycleMerges(Lavorazione: string, meta: JobMeta[string], cycleMerges: number[][]): void {
+    const updated: JobMeta[string] = { ...meta, cycleMerges };
+    if (!cycleMerges.length) delete updated.cycleMerges;
+    const next = { ...this.jobMeta, [Lavorazione]: updated };
+    const tmp = `${this.jobsPath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(next), "utf8");
+    fs.renameSync(tmp, this.jobsPath);
+    this.jobMeta = next;
+    this.headCache.at = 0;
+  }
+
+  applyCycleMerges(Lavorazione: string, removed: number[][], added: number[][]): void {
+    const validGroup = (group: number[]) =>
+      group.length >= 2 && group.every(Number.isSafeInteger) && new Set(group).size === group.length;
+    if (![...removed, ...added].every(validGroup)) throw new Error("Seleziona almeno due cicli diversi per gruppo.");
+    const detail = this.jobs({ Lavorazione }).detail;
+    if (!detail) throw new Error("Lavorazione non trovata.");
+    const current = this.jobMeta[Lavorazione]?.cycleMerges ?? [];
+    const key = (group: number[]) => [...group].sort((a, b) => a - b).join(",");
+    const removedKeys = new Set(removed.map(key));
+    if (removedKeys.size !== removed.length || removed.some((group) => !current.some((item) => key(item) === key(group)))) {
+      throw new Error("I gruppi sono cambiati. Chiudi e riapri la finestra per aggiornarli.");
+    }
+    const remaining = current.filter((group) => !removedKeys.has(key(group)));
+    const occupied = new Set(remaining.flat());
+    const previouslyGrouped = new Set(removed.flat());
+    const available = new Map(detail.cycles.map((cycle) => [cycle.start, cycle]));
+    for (const group of added) {
+      for (const start of group) {
+        const cycle = available.get(start);
+        if (occupied.has(start) || (!previouslyGrouped.has(start) && (!cycle || cycle.live || cycle.isProduction === false))) {
+          throw new Error("Sono disponibili solo cicli di produzione terminati e non già uniti. Aggiorna la finestra e riprova.");
+        }
+        occupied.add(start);
+      }
+    }
+    const meta = this.jobMeta[Lavorazione] ?? {
+      ordine: detail.summary.ordine,
+      qta: detail.summary.qtaRichiesta,
+      lastSeen: detail.summary.lastSeen,
+    };
+    this.saveCycleMerges(Lavorazione, meta, [...remaining, ...added.map((group) => [...group].sort((a, b) => a - b))]);
+  }
+
+  setPreparationThresholdMinutes(Lavorazione: string, minutes: number, enabled: boolean): void {
+    if (!Number.isFinite(minutes) || minutes < 0 || minutes > 360) {
+      throw new Error("La soglia di preparazione deve essere compresa tra 0 e 360 minuti.");
+    }
+    const name = Lavorazione.trim().slice(0, 64);
+    if (!name) throw new Error("Lavorazione non valida.");
+    let meta = this.jobMeta[name];
+    if (!meta) {
+      const lastSeen = this.readRows().reduce(
+        (latest, row) => row.j === name ? Math.max(latest, row.t) : latest,
+        0,
+      );
+      if (!lastSeen) throw new Error("Lavorazione non trovata.");
+      meta = { ordine: "", qta: "", lastSeen };
+    }
+    const nextMeta = {
+      ...this.jobMeta,
+      [name]: { ...meta, preparationThresholdMinutes: minutes, preparationThresholdEnabled: enabled },
+    };
+    const choices = { ...this.cycleProduction[name] };
+    let changed = false;
+    if (enabled && minutes > 0 && Object.keys(choices).length) {
+      const { rows, live } = this.analysisRows();
+      const liveJob = live && rows.length ? rows[rows.length - 1].j ?? "" : null;
+      analyzeJobs(rows, this.jobMeta, {}, liveJob, undefined, this.cycleMode, undefined, (job, start, durationMs) => {
+        if (job === name && durationMs < minutes * 60_000 && String(start) in choices) {
+          delete choices[String(start)];
+          changed = true;
+        }
+      });
+    }
+    const nextProduction = { ...this.cycleProduction };
+    if (changed) {
+      if (Object.keys(choices).length) nextProduction[name] = choices;
+      else delete nextProduction[name];
+    }
+
+    const suffix = `.tmp-${randomUUID()}`;
+    const jobTemp = this.jobsPath + suffix;
+    const productionTemp = this.cycleProductionPath + suffix;
+    const rollbackTemp = this.cycleProductionPath + suffix + ".backup";
+    let replacedProduction = false;
+    let hadProductionFile = false;
+    let preserveRollback = false;
+    try {
+      fs.writeFileSync(jobTemp, JSON.stringify(nextMeta), { encoding: "utf8", flag: "wx" });
+      if (changed) {
+        fs.writeFileSync(productionTemp, JSON.stringify(nextProduction), { encoding: "utf8", flag: "wx" });
+        hadProductionFile = fs.existsSync(this.cycleProductionPath);
+        if (hadProductionFile) fs.copyFileSync(this.cycleProductionPath, rollbackTemp, fs.constants.COPYFILE_EXCL);
+        fs.renameSync(productionTemp, this.cycleProductionPath);
+        replacedProduction = true;
+      }
+      fs.renameSync(jobTemp, this.jobsPath);
+      this.jobMeta = nextMeta;
+      this.cycleProduction = nextProduction;
+      this.headCache.at = 0;
+    } catch (error) {
+      if (replacedProduction) {
+        try {
+          if (hadProductionFile) fs.renameSync(rollbackTemp, this.cycleProductionPath);
+          else fs.unlinkSync(this.cycleProductionPath);
+        } catch (rollbackError) {
+          preserveRollback = hadProductionFile;
+          const message = hadProductionFile
+            ? `Impossibile ripristinare le scelte manuali. Copia di recupero: ${rollbackTemp}`
+            : "Impossibile ripristinare le scelte manuali.";
+          throw new AggregateError([error, rollbackError], message, { cause: rollbackError });
+        }
+      }
+      throw error;
+    } finally {
+      for (const file of [jobTemp, productionTemp, rollbackTemp]) {
+        if (file === rollbackTemp && preserveRollback) continue;
+        try {
+          if (fs.existsSync(file)) fs.unlinkSync(file);
+        } catch (error) {
+          console.error("Could not remove temporary condition file:", file, error);
+        }
+      }
+    }
   }
 
   /**
@@ -779,8 +937,20 @@ export class DataStore {
     const lo = from ?? -Infinity;
     const hi = to ?? Infinity;
 
+    const preparationCycles: { job: string; from: number; to: number }[] = [];
+    analyzeJobs(
+      all,
+      this.jobMeta,
+      {},
+      live && all.length ? all[all.length - 1].j ?? "" : null,
+      (job, start) => this.getCycleProduction(job, start),
+      this.cycleMode,
+      (job, start, end) => preparationCycles.push({ job, from: start, to: end }),
+    );
+    preparationCycles.sort((a, b) => a.from - b.from);
+    let preparationIndex = 0;
     const states: StateSegment[] = [];
-    const jobTotals = new Map<string, { runMs: number; alarmMs: number; stopMs: number }>();
+    const jobTotals = new Map<string, { runMs: number; preparationMs: number; alarmMs: number; stopMs: number }>();
     for (let i = 1; i < all.length; i++) {
       const prev = all[i - 1];
       const cur = all[i];
@@ -797,8 +967,22 @@ export class DataStore {
       } else {
         states.push({ from: start, to: end, state, job, code: prev.a });
       }
-      const totals = jobTotals.get(job) ?? { runMs: 0, alarmMs: 0, stopMs: 0 };
+      const totals = jobTotals.get(job) ?? { runMs: 0, preparationMs: 0, alarmMs: 0, stopMs: 0 };
       totals[state === "run" ? "runMs" : state === "alarm" ? "alarmMs" : "stopMs"] += end - start;
+      if (state === "run") {
+        while (preparationIndex < preparationCycles.length && preparationCycles[preparationIndex].to <= start) preparationIndex++;
+        let coveredUntil = start;
+        for (let j = preparationIndex; j < preparationCycles.length && preparationCycles[j].from < end; j++) {
+          const cycle = preparationCycles[j];
+          if (cycle.job !== job) continue;
+          const overlapStart = Math.max(start, cycle.from, coveredUntil);
+          const overlapEnd = Math.min(end, cycle.to);
+          if (overlapEnd > overlapStart) {
+            totals.preparationMs += overlapEnd - overlapStart;
+            coveredUntil = overlapEnd;
+          }
+        }
+      }
       jobTotals.set(job, totals);
     }
 
@@ -813,7 +997,12 @@ export class DataStore {
       },
       states: states.length > MAX_SEGMENTS ? states.slice(-MAX_SEGMENTS) : states,
       statesTruncated: states.length > MAX_SEGMENTS,
-      jobs: [...jobTotals.entries()].map(([job, totals]) => ({ job, ordine: this.jobMeta[job]?.ordine ?? "", ...totals })),
+      jobs: [...jobTotals.entries()].map(([job, totals]) => ({
+        job,
+        ordine: this.jobMeta[job]?.ordine ?? "",
+        ...totals,
+        productionMs: totals.runMs - totals.preparationMs,
+      })),
     };
   }
 }

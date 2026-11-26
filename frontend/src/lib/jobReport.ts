@@ -1,6 +1,6 @@
-import { downloadPdf, PDF_CROSS, PDF_TICK, type PdfSection } from "./pdf";
+import { downloadPdf, type PdfSection } from "./pdf";
 import { formatDuration } from "./duration";
-import type { JobCycle, JobEvent, JobsResult, JobSummary, StateSegment, Timeline } from "../types/types";
+import type { CycleMerge, JobCycle, JobEvent, JobsResult, JobSummary, StateSegment, Timeline } from "../types/types";
 
 const NO_JOB = "Senza Lavorazione";
 const dateTime = (t: number) => new Date(t).toLocaleString("it-IT");
@@ -18,24 +18,23 @@ const STATE_TEXT = { run: "RUN", stop: "NON IN USO", alarm: "ERRORE" } as const;
 
 // Both tables are printed two rows side by side: 4 columns for cycles (8 printed), 3 for activity (6 printed).
 const COLUMN_WIDTHS = [0.32, 0.4, 0.28];
-const CYCLE_COLUMNS = ["Inizio", "Fine", "Durata", "Produzione"];
+const CYCLE_COLUMNS = ["Inizio", "Fine", "Durata", "Tipo"];
 const CYCLE_WIDTHS = [0.34, 0.2, 0.28, 0.18];
 const ACTIVITY_COLUMNS = ["Data", "Evento", "Durata"];
 
-const cycleMark = (c: JobCycle) => (c.live ? "in corso" : c.isProduction !== false ? PDF_TICK : PDF_CROSS);
+const cycleMark = (c: JobCycle) => `${c.isPreparation ? "Prep." : c.live ? "in corso" : "Prod."}${c.mergeGroup ? ` G${c.mergeGroup}` : ""}`;
 
 export interface JobReportData {
   summary: JobSummary;
   cycles: JobCycle[];
+  cycleMerges: CycleMerge[];
   events: JobEvent[];
   states: StateSegment[];
+  totals: Timeline["jobs"][number] | null;
   cycleTimeIsRun?: boolean;
 }
 
 const jobName = (summary: JobSummary) => summary.Lavorazione || NO_JOB;
-const inactiveMs = (states: StateSegment[]) =>
-  states.filter((s) => s.state === "stop").reduce((a, s) => a + s.to - s.from, 0);
-
 function jobSections(data: JobReportData, groupTitle?: string): PdfSection[] {
   const { cycles, events, states } = data;
 
@@ -60,8 +59,8 @@ function jobSections(data: JobReportData, groupTitle?: string): PdfSection[] {
     {
       groupTitle,
       heading: "Cicli (inizio ciclo - fine ciclo)",
-      total: `${produced} produzione / ${cycles.length} cicli`,
-      columns: data.cycleTimeIsRun ? ["Inizio", "Fine", "Tempo RUN", "Produzione"] : CYCLE_COLUMNS,
+      total: `${produced} cicli produzione / ${cycles.length} cicli`,
+      columns: data.cycleTimeIsRun ? ["Inizio", "Fine", "Tempo RUN", "Tipo"] : CYCLE_COLUMNS,
       columnWidths: CYCLE_WIDTHS,
       numericColumns: [2],
       paired: true,
@@ -74,6 +73,18 @@ function jobSections(data: JobReportData, groupTitle?: string): PdfSection[] {
           ])
         : [["Nessun ciclo registrato", "", "", ""]],
     },
+    ...(data.cycleMerges.length ? [{
+      heading: "Gruppi di cicli (RUN intero gruppo)",
+      total: `${data.cycleMerges.length} gruppi`,
+      columns: ["Gruppo", "Cicli produzione", "Tempo RUN"],
+      columnWidths: COLUMN_WIDTHS,
+      numericColumns: [1, 2],
+      rows: data.cycleMerges.map((merge, index) => [
+        `G${index + 1}`,
+        `${merge.productionCycles}/${merge.starts.length}`,
+        duration(merge.durationMs),
+      ]),
+    }] : []),
     {
       heading: "Attività e stato macchina",
       total: `${activity.length} voci`,
@@ -103,19 +114,17 @@ async function post<T>(dataApi: string, endpoint: string, body: object): Promise
 
 // Loads every Lavorazione worked on in the period, with its cycles, events and machine states.
 export async function downloadPeriodReport(dataApi: string, period: { from: number; to: number }, machineName: string): Promise<number> {
-  const [list, timeline] = await Promise.all([
-    post<JobsResult>(dataApi, "jobs", period),
-    post<Timeline>(dataApi, "timeline", period),
-  ]);
+  const timeline = await post<Timeline>(dataApi, "timeline", period);
   const jobs: JobReportData[] = [];
-  const present = new Set(timeline.jobs.map((job) => job.job));
-  for (const job of list.jobs) {
-    if (!present.has(job.Lavorazione)) continue;
-    const states = timeline.states.filter((s) => s.job === job.Lavorazione);
-    const detail = (await post<JobsResult>(dataApi, "jobs", { ...period, Lavorazione: job.Lavorazione })).detail;
-    if (detail) jobs.push({ summary: detail.summary, cycles: detail.cycles, events: detail.events, states, cycleTimeIsRun: true });
+  for (const totals of timeline.jobs) {
+    const states = timeline.states.filter((s) => s.job === totals.job);
+    const detail = (await post<JobsResult>(dataApi, "jobs", { Lavorazione: totals.job })).detail;
+    if (!detail) throw new Error(`Lavorazione non disponibile: ${totals.job || NO_JOB}`);
+    const cycles = detail.cycles.filter((cycle) => cycle.start < period.to && cycle.end >= period.from);
+    const events = detail.events.filter((event) => event.t >= period.from && event.t <= period.to);
+    jobs.push({ summary: detail.summary, cycles, cycleMerges: detail.cycleMerges, events, states, totals, cycleTimeIsRun: true });
   }
-  if (jobs.length) await downloadPeriodPdf(period, jobs, machineName, timeline.statesTruncated);
+  if (jobs.length) await downloadPeriodPdf(period, jobs, machineName, timeline);
   return jobs.length;
 }
 
@@ -131,17 +140,13 @@ export async function downloadJobPdf(data: JobReportData, machineName: string): 
       {
         label: "Produzione",
         value: `${summary.qtaProdotta}/${summary.qtaRichiesta || "-"}`,
-        note: "Pezzi prodotti sul richiesto (cicli esclusi non contati).",
+        note: "Pezzi prodotti sul richiesto; i gruppi contano come un pezzo.",
       },
-      { label: "Cicli totali", value: String(summary.cycles), note: "Tutti i cicli registrati, anche non produzione." },
-      {
-        label: "Non produzione",
-        value: String(summary.cycles - summary.qtaProdotta),
-        note: "Cicli esclusi dalla produzione (X).",
-      },
-      { label: "Tempo RUN totale", value: duration(summary.workMs), note: "Tempo con macchina in RUN." },
-      { label: "Macchina non in uso", value: duration(inactiveMs(data.states)), note: "Tempo con macchina ferma." },
-      { label: "Allarmi", value: String(summary.alarms), note: `In allarme per ${duration(summary.alarmMs)}.` },
+      { label: "RUN produzione", value: data.totals ? duration(data.totals.productionMs) : "—", note: "Tempo RUN esclusa la preparazione." },
+      { label: "Preparazione", value: data.totals ? duration(data.totals.preparationMs) : "—", note: "Tempo RUN dei cicli di preparazione." },
+      { label: "Tempo RUN totale", value: data.totals ? duration(data.totals.runMs) : "—", note: "Produzione e preparazione." },
+      { label: "Macchina non in uso", value: data.totals ? duration(data.totals.stopMs) : "—", note: "Tempo con macchina ferma." },
+      { label: "Allarmi", value: String(summary.alarms), note: data.totals ? `In allarme per ${duration(data.totals.alarmMs)}.` : "Durata non disponibile." },
       {
         label: "Stato",
         value: summary.stato === "finished" ? "Finita" : summary.stato === "in corso" ? "In corso" : "Ferma",
@@ -156,30 +161,29 @@ export async function downloadJobPdf(data: JobReportData, machineName: string): 
 }
 
 // One report for the whole analysis period: a pair of tables for every Lavorazione.
-export async function downloadPeriodPdf(period: { from: number; to: number }, jobs: JobReportData[], machineName: string, statesTruncated = false): Promise<void> {
-  const total = (pick: (j: JobReportData) => number) => jobs.reduce((a, j) => a + pick(j), 0);
+export async function downloadPeriodPdf(period: { from: number; to: number }, jobs: JobReportData[], machineName: string, timeline: Timeline): Promise<void> {
+  const totalTime = (pick: (j: Timeline["jobs"][number]) => number) => timeline.jobs.reduce((a, j) => a + pick(j), 0);
+  const listedProduction = jobs.reduce((sum, job) => {
+    const singles = job.cycles.filter((cycle) => !cycle.live && cycle.isProduction !== false &&
+      cycle.mergeGroup === undefined && cycle.end >= period.from && cycle.end <= period.to).length;
+    const visibleGroups = new Set(job.cycles.map((cycle) => cycle.mergeGroup));
+    const groups = job.cycleMerges.filter((merge, index) => visibleGroups.has(index + 1) &&
+      merge.productionEnd !== null && merge.productionEnd >= period.from && merge.productionEnd <= period.to).length;
+    return sum + singles + groups;
+  }, 0);
   await downloadPdf({
     machineName,
     filename: `analisi-Lavorazioni-${fileDate()}.pdf`,
     title: "Analisi Lavorazioni",
-    subtitle: `Dal ${dateTime(period.from)} al ${dateTime(period.to)}${statesTruncated ? " · Storico stati limitato alle ultime 4000 transizioni." : ""}`,
+    subtitle: `Dal ${dateTime(period.from)} al ${dateTime(period.to)} · Dettaglio limitato agli ultimi 1000 cicli e 500 eventi per Lavorazione${timeline.statesTruncated ? " e alle ultime 4000 transizioni di stato" : ""}.`,
     summary: [
       { label: "Lavorazioni", value: String(jobs.length), note: "Lavorate nel periodo scelto." },
-      { label: "Produzione", value: String(total((j) => j.summary.qtaProdotta)), note: "Pezzi prodotti, cicli esclusi non contati." },
-      { label: "Cicli totali", value: String(total((j) => j.summary.cycles)), note: "Tutti i cicli, anche non produzione." },
-      {
-        label: "Non produzione",
-        value: String(total((j) => j.summary.cycles - j.summary.qtaProdotta)),
-        note: "Cicli esclusi dalla produzione (X).",
-      },
-      { label: "Tempo RUN totale", value: duration(total((j) => j.summary.workMs)), note: "Tempo con macchina in RUN." },
-      { label: "Macchina non in uso", value: duration(total((j) => inactiveMs(j.states))), note: "Tempo con macchina ferma." },
-      { label: "Allarmi", value: String(total((j) => j.summary.alarms)), note: "Allarmi registrati nel periodo." },
-      {
-        label: "Lavorazioni finite",
-        value: String(jobs.filter((j) => j.summary.stato === "finished").length),
-        note: "Quantità richiesta raggiunta.",
-      },
+      { label: "Produzione (dettaglio)", value: String(listedProduction), note: "Pezzi dei cicli elencati; gruppi contati alla fine dell'ultimo ciclo." },
+      { label: "RUN produzione", value: duration(totalTime((j) => j.productionMs)), note: "Tempo RUN esclusa la preparazione." },
+      { label: "Preparazione", value: duration(totalTime((j) => j.preparationMs)), note: "Tempo RUN dei cicli di preparazione." },
+      { label: "Tempo RUN totale", value: duration(totalTime((j) => j.runMs)), note: "Produzione e preparazione." },
+      { label: "Macchina non in uso", value: duration(totalTime((j) => j.stopMs)), note: "Tempo con macchina ferma." },
+      { label: "Tempo errore", value: duration(totalTime((j) => j.alarmMs)), note: "Tempo macchina in allarme." },
     ],
     columns: CYCLE_COLUMNS,
     numericColumns: [2],

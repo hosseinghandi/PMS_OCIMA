@@ -28,13 +28,44 @@ configured in `JOB_IMPORT_MACHINE_MAPPING_V2`. The PostgreSQL user
 needs SELECT on the reporting tables and INSERT on `public.job_import_v2`.
 The connection defaults to
 `localhost:28010`, database `statemonitor`, user `statemonitor`, schema
-`public`. Set `STATEMONITOR_PASSWORD` (or `postgresPassword`) in the process
-environment or the working directory's `.env`. For an installed app started
-elsewhere, set `STATEMONITOR_ENV_FILE` to the file's absolute path. Optional
-settings are `STATEMONITOR_HOST`, `STATEMONITOR_PORT`, `STATEMONITOR_DATABASE`,
-`STATEMONITOR_USER`, and `STATEMONITOR_MACHINE_NAME`. Restart the backend after changes. `.env` files are
-ignored by Git; never commit credentials. The StateMonitor API is local-only;
+`public`. All connection settings (`host`, `port`, `database`, `user`, `password`,
+`machineName`) are read from `data/mikron/statemonitor-config.json` inside the app's
+data folder (installed app: `%APPDATA%\PMS_OCIMA\data\mikron\`). Environment variables
+and `.env` are not used. Restart the backend after changes. The data folder is ignored
+by Git; never commit credentials. The StateMonitor API is local-only;
 do not expose the development proxy to untrusted networks.
+
+Delta and Qgrind samples, job metadata, settings, and production overrides are stored
+under `%APPDATA%\PMS_OCIMA\data\delta\` and `%APPDATA%\PMS_OCIMA\data\qgrind\` on
+Windows. The installed app and the standalone backend use this local app-data folder
+by default; `DELTA_DATA_DIR` is an explicit override. The repository `data` folder is
+not the default storage location.
+The preparation threshold is saved per Lavorazione in `jobs.json` and can be
+enabled or disabled without losing its value. Cycles shorter than the enabled
+threshold are preparation even if previously marked as production. Applying
+the enabled condition clears manual choices for matching finished cycles; manual
+choices for other cycles remain in `cycle-production.json`. A yellow warning
+does not determine the classification.
+Delta and Qgrind analysis, Overall, and reports split recorded RUN into production
+and preparation using the full cycle before restricting it to the selected period.
+Alarm and stopped intervals are separate. A live cycle remains RUN production
+until it ends and the condition can be evaluated, unless manually marked as
+preparation. Applying the condition does not clear choices for an unfinished
+live cycle because its final duration is not yet known; if the condition is
+disabled later, that saved choice applies again unless the condition was
+reapplied after the cycle ended. The condition also
+excludes time in alarm from cycle RUN. These
+calculations do not change the stored machine samples.
+In a Delta or Qgrind Lavorazione, "Unisci cicli in un pezzo" lets an operator
+select at least two finished production cycles and count them as one piece.
+Their RUN times are summed for the group; the original cycles and machine
+samples remain intact. Groups can be separated again in the same dialog.
+Groups can also be edited in place. Changes remain a draft until the operator
+selects Apply, reviews the summary and confirms with the existing admin password.
+If a grouped cycle is later classified as preparation, it no longer contributes
+to the group's production count or RUN time; changing it back restores it.
+Groups are saved per job in the local `jobs.json` and may change the job's
+finished status and automatic queue. The selector shows the latest 1000 cycles.
 
 The form sends real jobs. Commessa, Lavorazione, workstep, batch number and production
 quantity are required. Commessa is stored in StateMonitor's `item_name` field;

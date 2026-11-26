@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ArrowLeft, ChevronDown, ChevronUp, ClipboardList, FileDown, Inbox, ListOrdered, Pencil, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
 import { AddJobDialog, type AddJobValues } from "./AddJobDialog";
 import { QueueOrderDialog } from "./QueueOrderDialog";
@@ -9,7 +10,7 @@ import { useTimeline } from "../hooks/useTimeline";
 import { PieChart } from "./PieChart";
 import { stateColors, statePieSlices } from "../lib/machineStatePie";
 import { formatDuration } from "../lib/duration";
-import type { JobCycle, JobEvent, JobSummary } from "../types/types";
+import type { CycleMerge, JobCycle, JobEvent, JobSummary } from "../types/types";
 
 const NO_FILTER = { from: null, to: null };
 const NO_JOB = "Senza Lavorazione";
@@ -42,7 +43,7 @@ const eventTone: Record<JobEvent["type"], string> = {
 };
 
 function ActivityList({ events, cycles }: { events: JobEvent[]; cycles: JobCycle[] }) {
-  const suspicious = new Set(cycles.filter((cycle) => cycle.suspect).map((cycle) => cycle.start));
+  const preparation = new Set(cycles.filter((cycle) => cycle.isPreparation).map((cycle) => cycle.start));
   const groups: { cycleStart?: number; events: JobEvent[] }[] = [];
   for (const event of events) {
     const last = groups[groups.length - 1];
@@ -58,8 +59,8 @@ function ActivityList({ events, cycles }: { events: JobEvent[]; cycles: JobCycle
         const cycleTone =
           group.cycleStart === undefined
             ? ""
-            : suspicious.has(group.cycleStart)
-              ? "bg-yellow-400/10"
+            : preparation.has(group.cycleStart)
+              ? "bg-orange-500/10"
               : group.events.some((event) => event.type === "cycle-end")
                 ? "bg-green-500/10"
                 : "";
@@ -80,6 +81,281 @@ function ActivityList({ events, cycles }: { events: JobEvent[]; cycles: JobCycle
         );
       })}
     </div>
+  );
+}
+
+function PreparationCondition({
+  summary,
+  canEdit,
+  onSave,
+}: {
+  summary: JobSummary;
+  canEdit: boolean;
+  onSave: (name: string, minutes: number, enabled: boolean) => Promise<void>;
+}) {
+  const [enabled, setEnabled] = useState(summary.preparationThresholdEnabled);
+  const [minutes, setMinutes] = useState(String(summary.preparationThresholdMinutes));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const save = async (value: number, nextEnabled: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      await onSave(summary.Lavorazione, value, nextEnabled);
+      setEnabled(nextEnabled);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Salvataggio non riuscito.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form
+      className="shrink-0 flex flex-wrap items-center gap-2 mb-2 text-xs"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const value = Number(minutes);
+        if (!minutes.trim() || !Number.isFinite(value) || value < 0 || value > 360) {
+          setError("Inserisci una soglia tra 0 e 360 minuti.");
+          return;
+        }
+        void save(value, enabled);
+      }}
+    >
+      <label className="inline-flex items-center gap-1.5 font-semibold">
+        <input
+          type="checkbox"
+          checked={enabled}
+          disabled={!canEdit || busy}
+          onChange={(event) => void save(summary.preparationThresholdMinutes, event.target.checked)}
+        />
+        Usa condizione
+      </label>
+      <label htmlFor="preparation-threshold">Preparazione se RUN &lt;</label>
+      <input
+        id="preparation-threshold"
+        type="number"
+        min="0"
+        max="360"
+        step="any"
+        value={minutes}
+        onChange={(event) => setMinutes(event.target.value)}
+        disabled={!canEdit || !enabled || busy}
+        className="w-16 rounded border border-line px-1.5 py-1 text-right disabled:opacity-50"
+      />
+      <span>min</span>
+      {canEdit && (
+        <button
+          type="submit"
+          disabled={!enabled || busy}
+          className="rounded border border-line px-2 py-1 font-semibold hover:bg-canvas disabled:opacity-50"
+        >
+          {busy ? "…" : "Salva"}
+        </button>
+      )}
+      <span className="basis-full text-muted">I cicli terminati sotto soglia sono preparazione; le relative scelte manuali vengono azzerate.</span>
+      {error && <span role="alert" className="text-red-700">{error}</span>}
+    </form>
+  );
+}
+
+function MergeCyclesDialog({ cycles, merges, onClose, onApply }: {
+  cycles: JobCycle[];
+  merges: CycleMerge[];
+  onClose: () => void;
+  onApply: (removed: number[][], added: number[][], password: string) => Promise<void>;
+}) {
+  const [initial] = useState(() => merges);
+  const [available] = useState(() => cycles);
+  const [draft, setDraft] = useState(() => merges);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [editing, setEditing] = useState<number | null>(null);
+  const [review, setReview] = useState(false);
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const busyRef = useRef(false);
+  const panel = useRef<HTMLFormElement>(null);
+  const titleId = useId();
+  const key = (merge: CycleMerge) => [...merge.starts].sort((a, b) => a - b).join(",");
+  const initialKeys = new Set(initial.map(key));
+  const draftKeys = new Set(draft.map(key));
+  const removed = initial.filter((merge) => !draftKeys.has(key(merge)));
+  const added = draft.filter((merge) => !initialKeys.has(key(merge)));
+  const dirty = removed.length > 0 || added.length > 0;
+  const groupFor = new Map<number, number>();
+  draft.forEach((merge, index) => merge.starts.forEach((start) => groupFor.set(start, index)));
+  const byStart = new Map(available.map((cycle) => [cycle.start, cycle]));
+  const missing = editing === null ? [] : draft[editing].starts.filter((start) => !byStart.has(start));
+  const requestClose = () => {
+    if (busyRef.current) return;
+    if ((dirty || picked.size > 0 || editing !== null) && !window.confirm("Scartare le modifiche non applicate?")) return;
+    onClose();
+  };
+  const closeOnEscape = useEffectEvent(requestClose);
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    panel.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        closeOnEscape();
+      } else if (event.key === "Tab" && panel.current) {
+        const nodes = [...panel.current.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled])')];
+        if (!nodes.length) return;
+        if (event.shiftKey && (document.activeElement === nodes[0] || document.activeElement === panel.current)) {
+          event.preventDefault();
+          nodes[nodes.length - 1].focus();
+        } else if (!event.shiftKey && document.activeElement === nodes[nodes.length - 1]) {
+          event.preventDefault();
+          nodes[0].focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      previous?.focus();
+    };
+  }, []);
+
+  const stage = () => {
+    const base = editing === null ? undefined : draft[editing];
+    let productionCycles = base?.productionCycles ?? 0;
+    let durationMs = base?.durationMs ?? 0;
+    const before = new Set(base?.starts ?? []);
+    for (const cycle of available) {
+      if (cycle.isProduction === false || cycle.live) continue;
+      if (before.has(cycle.start) && !picked.has(cycle.start)) {
+        productionCycles--;
+        durationMs -= cycle.durationMs;
+      } else if (!before.has(cycle.start) && picked.has(cycle.start)) {
+        productionCycles++;
+        durationMs += cycle.durationMs;
+      }
+    }
+    const group: CycleMerge = { starts: [...picked].sort((a, b) => a - b), productionCycles, durationMs, productionEnd: null };
+    setDraft((current) => editing === null ? [...current, group] : current.map((item, index) => index === editing ? group : item));
+    setPicked(new Set());
+    setEditing(null);
+  };
+
+  const submit = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await onApply(removed.map((group) => group.starts), added.map((group) => group.starts), password);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Salvataggio non riuscito.");
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
+      <form ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}
+        onSubmit={(event) => { event.preventDefault(); if (review && password && !busy) void submit(); }}
+        className="w-full max-w-xl max-h-[85vh] bg-white rounded-xl border border-line shadow-xl flex flex-col outline-none">
+        <div className="p-5 border-b border-line">
+          <h3 id={titleId} className="text-base font-bold">Unisci cicli in un pezzo</h3>
+          <p className="text-xs text-muted mt-1">
+            Le modifiche restano in questa finestra fino alla conferma con password. Il conteggio può cambiare lo stato e la coda della Lavorazione.
+          </p>
+        </div>
+        <div className="overflow-y-auto p-5 space-y-3">
+          {review ? <>
+            <h4 className="text-sm font-bold">Riepilogo modifiche</h4>
+            {removed.map((merge) => <div key={`removed-${key(merge)}`} className="text-xs rounded-lg border border-line p-2">
+              <strong>Gruppo da separare</strong> · {merge.starts.length} cicli · RUN produzione {formatDuration(merge.durationMs)}
+              <p className="mt-1 break-words">{merge.starts.map(fmtDate).join(" · ")}</p>
+            </div>)}
+            {added.map((merge) => <div key={`added-${key(merge)}`} className="text-xs rounded-lg border border-line p-2">
+              <strong>Gruppo da creare</strong> · {merge.starts.length} cicli · RUN produzione {formatDuration(merge.durationMs)}
+              <p className="mt-1 break-words">{merge.starts.map(fmtDate).join(" · ")}</p>
+            </div>)}
+            <p className="text-xs text-muted">I tempi e la classificazione mostrati sono quelli all'apertura della finestra.</p>
+            <label className="flex flex-col gap-1 text-xs font-semibold">
+              Password di conferma
+              <input type="password" autoFocus autoComplete="current-password" value={password}
+                onChange={(event) => { setPassword(event.target.value); setError(""); }}
+                className="rounded border border-line px-3 py-2 text-sm" />
+            </label>
+          </> : <>
+          {draft.map((merge, index) => (
+            <div key={merge.starts[0]} className="flex items-center justify-between gap-2 rounded-lg border border-line p-2 text-xs">
+              <span>
+                <strong>Gruppo {index + 1}</strong> · {merge.productionCycles}/{merge.starts.length} cicli di produzione · RUN {formatDuration(merge.durationMs)}
+              </span>
+              <button type="button" disabled={editing !== null || picked.size > 0}
+                onClick={() => { setEditing(index); setPicked(new Set(merge.starts)); }}
+                className="shrink-0 rounded border border-line px-2 py-1 font-semibold hover:bg-canvas disabled:opacity-40">
+                Modifica
+              </button>
+              <button type="button" disabled={editing !== null || picked.size > 0}
+                onClick={() => setDraft((current) => current.filter((_, itemIndex) => itemIndex !== index))}
+                className="shrink-0 rounded border border-line px-2 py-1 font-semibold hover:bg-canvas disabled:opacity-40">
+                Separa
+              </button>
+            </div>
+          ))}
+          {draft.length > 0 && <p className="text-xs text-muted">I cicli di preparazione nel gruppo non contano né aggiungono tempo RUN di produzione.</p>}
+          <p className="text-xs text-muted">Sono mostrati al massimo gli ultimi 1000 cicli. Solo i cicli di produzione terminati possono essere aggiunti a un gruppo.</p>
+          {editing !== null && <p className="text-xs font-semibold">Modifica gruppo {editing + 1}: seleziona o deseleziona i cicli.</p>}
+          <div className="divide-y divide-line border border-line rounded-lg">
+            {missing.map((start) => <label key={start} className="flex items-center gap-2 p-2 text-xs text-muted">
+              <input type="checkbox" checked disabled /> <span>{fmtDate(start)} · ciclo non più visibile (mantenuto nel gruppo)</span>
+            </label>)}
+            {available.map((cycle) => {
+              const group = groupFor.get(cycle.start);
+              const inEditedGroup = editing !== null && group === editing;
+              const disabled = group !== undefined && !inEditedGroup || !inEditedGroup && (cycle.live || cycle.isProduction === false);
+              return <label key={cycle.start} className={`flex items-center gap-2 p-2 text-xs ${disabled ? "text-muted" : "cursor-pointer"}`}>
+                <input type="checkbox" checked={picked.has(cycle.start)} disabled={disabled}
+                  onChange={() => setPicked((current) => {
+                    const next = new Set(current);
+                    if (!next.delete(cycle.start)) next.add(cycle.start);
+                    return next;
+                  })} />
+                <span className="flex-1">{fmtDate(cycle.start)} · RUN {formatDuration(cycle.durationMs)}</span>
+                <span>{group !== undefined ? `Gruppo ${group + 1}${cycle.isPreparation ? " · Preparazione" : ""}` : cycle.live ? "In corso" : cycle.isPreparation ? "Preparazione" : "Produzione"}</span>
+              </label>;
+            })}
+          </div>
+          {picked.size > 0 && <p className="text-xs font-semibold">{picked.size} cicli selezionati</p>}
+          <div className="flex gap-2">
+            {(editing !== null || picked.size > 0) && <button type="button" onClick={() => { setEditing(null); setPicked(new Set()); }}
+              className="rounded border border-line px-2 py-1 text-xs font-semibold hover:bg-canvas">Annulla selezione</button>}
+            <button type="button" disabled={picked.size < 2} onClick={stage}
+              className="rounded border border-line px-2 py-1 text-xs font-semibold hover:bg-canvas disabled:opacity-40">
+              {editing === null ? "Unisci selezionati" : "Salva modifica gruppo"}
+            </button>
+          </div>
+          </>}
+          {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+        </div>
+        <div className="flex justify-end gap-2 p-4 border-t border-line">
+          {review ? <>
+            <button type="button" disabled={busy} onClick={() => { setReview(false); setPassword(""); setError(""); }}
+              className="px-3 py-1.5 rounded-lg text-sm font-semibold border border-line hover:bg-canvas disabled:opacity-40">Indietro</button>
+            <button type="submit" disabled={busy || !password} className="px-3 py-1.5 rounded-lg text-sm font-semibold bg-brand-500 text-white hover:bg-brand-600 disabled:opacity-40">
+              {busy ? "Salvataggio..." : "Conferma e applica"}
+            </button>
+          </> : <>
+            <button type="button" disabled={busy} onClick={requestClose} className="px-3 py-1.5 rounded-lg text-sm font-semibold border border-line hover:bg-canvas disabled:opacity-40">Chiudi</button>
+            <button type="button" disabled={!dirty || picked.size > 0 || editing !== null} onClick={() => setReview(true)}
+              className="px-3 py-1.5 rounded-lg text-sm font-semibold bg-brand-500 text-white hover:bg-brand-600 disabled:opacity-40">Applica</button>
+          </>}
+        </div>
+      </form>
+    </div>,
+    document.body,
   );
 }
 
@@ -300,7 +576,19 @@ export function JobsPanel({
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(initialSelected);
   const [chartOpen, setChartOpen] = useState(false);
-  const { result, error, deleteJob, resetJob, editJob, toggleCycleProduction, setQueueOrder,   resetQueueOrder } = useJobs(dataApi, search, selected);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const {
+    result,
+    error,
+    deleteJob,
+    resetJob,
+    editJob,
+    toggleCycleProduction,
+    setPreparationThreshold,
+    applyCycleMerges,
+    setQueueOrder,
+    resetQueueOrder,
+  } = useJobs(dataApi, search, selected);
   const assignedJobs = (result?.jobs ?? []).filter((job) => !job.unassigned);
   const unassignedCount = (result?.jobs ?? []).length - assignedJobs.length;
   const [queueOpen, setQueueOpen] = useState(false);
@@ -311,7 +599,7 @@ export function JobsPanel({
   const hasManual = (result?.jobs ?? []).some((j) => j.manual && j.queuePosition > 0);
   const [editing, setEditing] = useState<JobSummary | null>(null);
   const [protectedAction, setProtectedAction] = useState<{ kind: "delete" | "reset"; job: JobSummary } | null>(null);
-  const { timeline } = useTimeline(dataApi, NO_FILTER);
+  const { timeline, error: timelineError } = useTimeline(dataApi, NO_FILTER);
   const passwordDialog = protectedAction && (
     <PasswordDialog
       key={`${protectedAction.kind}-${protectedAction.job.Lavorazione}`}
@@ -363,12 +651,14 @@ export function JobsPanel({
     return (
       <section className="flex flex-col gap-4">
       {dialog}
+        {timelineError && <p className="text-sm text-red-700">Errore dati di stato: {timelineError}</p>}
         <button
           type="button"
           onClick={() => {
             if (onBack) onBack();
             else setSelected(null);
             setChartOpen(false);
+            setMergeOpen(false);
           }}
           className="self-start flex items-center gap-1.5 text-sm font-semibold text-muted hover:text-brand-600 cursor-pointer pt-1"
         >
@@ -380,6 +670,12 @@ export function JobsPanel({
           <p className="text-sm text-muted">{error ? "Dati della Lavorazione non disponibili." : result ? "Lavorazione non disponibile." : "Caricamento…"}</p>
         ) : (
           <>
+            {mergeOpen && <MergeCyclesDialog
+              cycles={detail.cycles}
+              merges={detail.cycleMerges}
+              onClose={() => setMergeOpen(false)}
+              onApply={(removed, added, password) => applyCycleMerges(summary.Lavorazione, removed, added, password)}
+            />}
             {isExcess(summary) && (
               <div className="bg-red-50 border border-red-300 rounded-lg p-3 flex items-start gap-2">
                 <span className="text-red-600 font-bold">⚠</span>
@@ -402,7 +698,7 @@ export function JobsPanel({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void downloadJobPdf({ summary, cycles: detail.cycles, events: detail.events, states: jobStates, cycleTimeIsRun: true }, machineName)}
+                  onClick={() => void downloadJobPdf({ summary, cycles: detail.cycles, cycleMerges: detail.cycleMerges, events: detail.events, states: jobStates, totals: jobTotals ?? null, cycleTimeIsRun: true }, machineName)}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold border border-line bg-white text-muted hover:text-brand-700 hover:bg-brand-50 cursor-pointer shadow-xs"
                 >
                   <FileDown size={15} /> PDF
@@ -427,16 +723,17 @@ export function JobsPanel({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
               <Stat highlight title="Produzione" value={`${summary.qtaProdotta}/${summary.qtaRichiesta || "—"}`} sub="prodotti / richiesti" />
+              <Stat title="Preparazione" value={formatDuration(jobTotals?.preparationMs ?? null)} sub="tempo RUN di preparazione" />
               <Stat
                 title="Allarmi"
                 value={fmtNumber(summary.alarms)}
-                sub={summary.alarmMs ? `in allarme per ${formatDuration(summary.alarmMs)}` : ""}
+                sub={jobTotals?.alarmMs ? `in allarme per ${formatDuration(jobTotals.alarmMs)}` : ""}
                 tone={summary.currentAlarm ? "alarm" : undefined}
               />
-              <Stat title="Cicli totali" value={fmtNumber(summary.cycles)} sub="inclusi non produzione" />
-              <Stat title="Tempo RUN totale" value={formatDuration(summary.workMs)} />
+              <Stat title="RUN produzione" value={formatDuration(jobTotals?.productionMs ?? null)} />
+              <Stat title="Tempo RUN totale" value={formatDuration(jobTotals?.runMs ?? null)} sub="produzione + preparazione" />
             </div>
             <div className="flex flex-col gap-3 pb-2">
             <div className={`grid grid-cols-2 gap-3 ${chartOpen ? "h-[calc(100vh-50rem)] min-h-[200px]" : "h-[calc(100vh-27rem)] min-h-[260px]"}`}>
@@ -444,17 +741,21 @@ export function JobsPanel({
                 <h3 className="shrink-0 text-[11px] font-bold uppercase tracking-wide text-muted mb-2">
                   Cicli (inizio ciclo → fine ciclo)
                 </h3>
-                {summary.suspectCycles > 0 && (
-                  <p className="shrink-0 mb-2 flex items-start gap-2 text-xs">
-                    <span className="mt-0.5 min-w-2.5 h-2.5 px-1 
-                    rounded-full bg-yellow-400 text-slate-900 text-[8px] 
-                    font-extrabold flex items-center justify-center">
-                    </span>
-                    <span>
-                      Il giallo indica un ciclo sospetto: fine non confermata o arrivata oltre 6 ore dopo l'inizio. Verifica se era produzione o no.
-                    </span>
+                <PreparationCondition
+                  key={`${summary.Lavorazione}-${summary.preparationThresholdMinutes}-${summary.preparationThresholdEnabled}`}
+                  summary={summary}
+                  canEdit={canEdit}
+                  onSave={setPreparationThreshold}
+                />
+                <button type="button" disabled={!canEdit} aria-haspopup="dialog" onClick={() => setMergeOpen(true)}
+                  className="shrink-0 self-start rounded border border-line px-2 py-1 text-xs font-semibold mb-2 hover:bg-canvas disabled:opacity-40">
+                  Apri finestra unione cicli
+                </button>
+                {detail.cycleMerges.map((merge, index) => (
+                  <p key={merge.starts[0]} className="shrink-0 text-xs text-muted mb-1">
+                    Gruppo {index + 1} · {merge.productionCycles}/{merge.starts.length} cicli produzione · RUN {formatDuration(merge.durationMs)}
                   </p>
-                )}
+                ))}
                 {detail.cycles.length ? (
                   <div className="min-h-0 flex-1 overflow-auto pr-2 custom-scrollbar">
                   <table className="w-full text-sm font-mono">
@@ -463,18 +764,25 @@ export function JobsPanel({
                         <th className="py-2 px-1 font-semibold">Inizio</th>
                         <th className="py-2 px-1 font-semibold">Fine</th>
                         <th className="py-2 px-1 text-right font-semibold">Tempo RUN</th>
-                        <th className="py-2 px-1 text-center font-semibold">Produzione</th>
+                        <th className="py-2 px-1 text-center font-semibold">Tipo</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
                       {detail.cycles.map((cycle) => {
                         const isProd = cycle.isProduction !== false;
+                        const isPreparation = cycle.isPreparation === true;
+                        const thresholdHit =
+                          summary.preparationThresholdEnabled &&
+                          cycle.durationMs < summary.preparationThresholdMinutes * 60_000;
+                        const conditionLocks = !cycle.live && thresholdHit;
                         return (
                         <tr
                           key={cycle.start}
-                          className={`hover:bg-brand-50/50 ${!cycle.suspect ? "bg-green-500/5" : ""} ${cycle.live ? "bg-brand-50" : ""}`}
+                          className={`hover:bg-brand-50/50 ${
+                            isPreparation ? "bg-orange-500/10" : isProd ? "bg-green-500/5" : ""
+                          } ${cycle.live ? "bg-brand-50" : ""}`}
                         >
-                          <td className="py-2 px-1">{fmtDate(cycle.start)}</td>
+                          <td className="py-2 px-1">{fmtDate(cycle.start)}{cycle.mergeGroup && <span className="ml-1 text-xs text-brand-700" title={`Gruppo ${cycle.mergeGroup}`}>G{cycle.mergeGroup}</span>}</td>
                           <td className="py-2 px-1">
                             {cycle.live ? (
                               <span className="inline-flex items-center gap-1.5 text-brand-700 font-sans font-bold text-xs">
@@ -487,7 +795,13 @@ export function JobsPanel({
                           <td className="py-2 px-1 text-right font-bold">
                             {cycle.suspect && (
                               <span
-                                title="Ciclo sospetto: fine non confermata o oltre 6 ore dopo l'inizio. Verifica se è produzione."
+                                title={`Ciclo sospetto: fine non confermata o oltre 6 ore dopo l'inizio. ${
+                                  isPreparation
+                                    ? `Preparazione; non conteggiata nella produzione.${thresholdHit ? ` RUN sotto la soglia di ${summary.preparationThresholdMinutes} min.` : ""}`
+                                    : isProd
+                                      ? cycle.live ? "Classificato come produzione; ciclo ancora in corso." : "Conteggiato come produzione."
+                                      : "Non conteggiato come produzione."
+                                } Tempo RUN: ${formatDuration(cycle.durationMs)}.`}
                                 className="mr-2 inline-flex min-w-2.5 h-2.5 px-1 align-middle rounded-full bg-yellow-400 text-slate-900 text-[10px] font-extrabold items-center justify-center"
                               >
                               </span>
@@ -497,7 +811,7 @@ export function JobsPanel({
                           <td className="py-2 px-1 text-center">
                             <button
                               type="button"
-                              disabled={!canEdit}
+                              disabled={!canEdit || conditionLocks}
                               onClick={async (e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
@@ -509,16 +823,19 @@ export function JobsPanel({
                                 }
                               }}
                               className={`px-2 py-0.5 rounded text-xs font-semibold transition cursor-pointer border ${
-                                isProd
+                                isPreparation
+                                  ? "bg-orange-100 text-orange-800 border-orange-300 hover:bg-orange-200"
+                                  : isProd
                                   ? "bg-green-100 text-green-700 border-green-300 hover:bg-green-200"
                                   : "bg-red-100 text-red-700 border-red-300 hover:bg-red-200"
                               }`}
-                              title={isProd ? "Clicca per escludere dalla produzione" : "Clicca per includere nella produzione"}
-                              aria-label={isProd ? "Escludi dalla produzione" : "Includi nella produzione"}
+                              title={conditionLocks ? "Preparazione determinata dalla condizione" : isProd ? "Clicca per classificare come preparazione" : "Clicca per contare come produzione"}
+                              aria-label={conditionLocks ? "Preparazione determinata dalla condizione" : isProd ? "Classifica come preparazione" : "Conta come produzione"}
                               aria-pressed={isProd}
                             >
-                              {isProd ? "✓" : "✗"}
+                              {isPreparation ? "Prep." : isProd ? "✓" : "✗"}
                             </button>
+                            {conditionLocks && <span className="ml-1 text-[10px] text-muted" title="Preparazione determinata dalla condizione">Cond.</span>}
                           </td>
                         </tr>
                       );
@@ -555,7 +872,8 @@ export function JobsPanel({
               {chartOpen && <div>
                 {jobTotals ? (
                   <PieChart compact label={`Stato macchina per ${selected}`} slices={statePieSlices([
-                    { label: "RUN", color: stateColors.run, duration: jobTotals.runMs },
+                    { label: "RUN PRODUZIONE", color: stateColors.run, duration: jobTotals.productionMs },
+                    { label: "PREPARAZIONE", color: stateColors.preparation, duration: jobTotals.preparationMs },
                     { label: "NON IN USO", color: stateColors.stop, duration: jobTotals.stopMs },
                     { label: "ERRORE", color: stateColors.alarm, duration: jobTotals.alarmMs },
                   ], formatDuration)} />
@@ -574,6 +892,7 @@ export function JobsPanel({
   return (
     <section className="flex flex-col gap-4">
       {dialog}
+      {timelineError && <p className="text-sm text-red-700">Errore dati di stato: {timelineError}</p>}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="w-9 h-9 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center shadow-xs">
@@ -701,7 +1020,7 @@ export function JobsPanel({
                 <th className="px-3 py-3 font-semibold whitespace-nowrap">Numero Commessa</th>
                 <th className="px-3 py-3 font-semibold whitespace-nowrap">Produzione</th>
                 <th className="px-3 py-3 font-semibold">Stato</th>
-                <th className="px-3 py-3 font-semibold whitespace-nowrap">Run time</th>
+                <th className="px-3 py-3 font-semibold whitespace-nowrap">RUN produzione</th>
                 <th className="px-3 py-3 font-semibold whitespace-nowrap">Ultima registrazione</th>
                 <th className="px-2 py-3 w-20" />
               </tr>
@@ -763,7 +1082,7 @@ export function JobsPanel({
                     </span>
                   </td>
                   <td className="px-3 py-3 font-mono font-bold text-brand-700 whitespace-nowrap tabular-nums">
-                    {formatDuration(job.workMs)}
+                    {formatDuration(timeline?.jobs.find((item) => item.job === job.Lavorazione)?.productionMs ?? null)}
                   </td>
                   <td className="px-3 py-3 text-muted whitespace-nowrap">{fmtDate(job.lastSeen)}</td>
                   <td className="px-2 py-3 text-right whitespace-nowrap">

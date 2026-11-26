@@ -108,7 +108,70 @@ async function importIssue(db: Queryable): Promise<string | null> {
 export class StateMonitorService {
   private pool: pg.Pool | null = null;
 
-  constructor(private readonly localDataDirectory: string) {}
+  constructor(private readonly localDataDirectory: string, private readonly configDirectory = localDataDirectory) {
+    this.ensureConfig();
+  }
+
+  private get configFile() {
+    return path.join(this.configDirectory, "statemonitor-config.json");
+  }
+
+  // Like the other machines' data files, the config is created automatically with defaults when missing.
+  private ensureConfig() {
+    if (fs.existsSync(this.configFile)) return;
+    fs.mkdirSync(this.configDirectory, { recursive: true });
+    this.writeConfig({ host: "localhost", port: 28010, database: "statemonitor", user: "statemonitor", password: "", machineName: "TNC620" });
+  }
+
+  private writeConfig(values: Record<string, string | number>) {
+    fs.writeFileSync(this.configFile, `${JSON.stringify(values, null, 2)}\n`, "utf8");
+  }
+
+  // All PostgreSQL settings live in <data>/mikron/statemonitor-config.json.
+  private config(): Record<string, unknown> {
+    this.ensureConfig();
+    const parsed: unknown = JSON.parse(fs.readFileSync(this.configFile, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Configurazione StateMonitor non valida.");
+    return parsed as Record<string, unknown>;
+  }
+
+  publicConfig() {
+    const config = this.config();
+    return {
+      host: this.setting(config, "host") ?? "localhost",
+      port: this.setting(config, "port") ?? "28010",
+      database: this.setting(config, "database") ?? "statemonitor",
+      user: this.setting(config, "user") ?? "statemonitor",
+      machineName: this.setting(config, "machineName") ?? "TNC620",
+      hasPassword: Boolean(this.setting(config, "password")),
+    };
+  }
+
+  async saveConfig(input: Record<string, unknown>) {
+    const current = this.config();
+    const port = Number(input.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Porta non valida.");
+    const password = typeof input.password === "string" && input.password ? input.password : this.setting(current, "password") ?? "";
+    this.writeConfig({
+      host: text(input.host, "Host", 255),
+      port,
+      database: text(input.database, "Database", 128),
+      user: text(input.user, "Utente", 128),
+      password,
+      machineName: text(input.machineName, "Macchina", 128),
+    });
+    // The next request reconnects with the new settings.
+    const old = this.pool;
+    this.pool = null;
+    await old?.end().catch(() => undefined);
+  }
+
+  private setting(config: Record<string, unknown>, key: string): string | undefined {
+    const value = config[key];
+    if (typeof value === "string" && value) return value;
+    if (typeof value === "number") return String(value);
+    return undefined;
+  }
 
   private localCommissions(): Record<string, string> {
     let contents: string;
@@ -133,21 +196,16 @@ export class StateMonitorService {
 
   private db(): pg.Pool {
     if (!this.pool) {
-      const envFile = process.env.STATEMONITOR_ENV_FILE;
-      try {
-        process.loadEnvFile(envFile ?? path.join(process.cwd(), ".env"));
-      } catch (error) {
-        if (envFile || !(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-      }
-      const password = process.env.STATEMONITOR_PASSWORD ?? process.env.postgresPassword;
-      if (!password) throw new Error("Impostare STATEMONITOR_PASSWORD nel file .env o nell'ambiente e riavviare il backend.");
-      const port = Number(process.env.STATEMONITOR_PORT ?? "28010");
-      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("STATEMONITOR_PORT non valida.");
+      const config = this.config();
+      const password = this.setting(config, "password");
+      if (!password) throw new Error("Configurazione StateMonitor incompleta: password mancante.");
+      const port = Number(this.setting(config, "port") ?? "28010");
+      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("La porta nella configurazione StateMonitor non è valida.");
       this.pool = new pg.Pool({
-        host: process.env.STATEMONITOR_HOST ?? "localhost",
+        host: this.setting(config, "host") ?? "localhost",
         port,
-        database: process.env.STATEMONITOR_DATABASE ?? "statemonitor",
-        user: process.env.STATEMONITOR_USER ?? "statemonitor",
+        database: this.setting(config, "database") ?? "statemonitor",
+        user: this.setting(config, "user") ?? "statemonitor",
         password,
         connectionTimeoutMillis: 5000,
         max: 3,
@@ -171,7 +229,7 @@ export class StateMonitorService {
   private async tnc620() {
     const result = await this.db().query(
       "SELECT id FROM public.machine_v2 WHERE name = $1 AND deleted IS DISTINCT FROM true",
-      [process.env.STATEMONITOR_MACHINE_NAME ?? "TNC620"],
+      [this.setting(this.config(), "machineName") ?? "TNC620"],
     );
     if (result.rows.length !== 1) {
       throw new Error("Macchina TNC620 non trovata o non univoca in StateMonitor.");

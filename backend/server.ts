@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { ConnectionManager } from "./connection-manager.js";
@@ -52,22 +53,33 @@ function passwordMatches(value: unknown): boolean {
 function prepareStorageLayout(rootDirectory: string): {
   deltaDirectory: string;
   qgrindDirectory: string;
+  mikronDirectory: string;
   generalDirectory: string;
 } {
   const deltaDirectory = path.join(rootDirectory, "delta");
   const qgrindDirectory = path.join(rootDirectory, "qgrind");
+  const mikronDirectory = path.join(rootDirectory, "mikron");
   const generalDirectory = path.join(rootDirectory, "general");
   fsSync.mkdirSync(rootDirectory, { recursive: true });
   fsSync.mkdirSync(deltaDirectory, { recursive: true });
   fsSync.mkdirSync(qgrindDirectory, { recursive: true });
+  fsSync.mkdirSync(mikronDirectory, { recursive: true });
   fsSync.mkdirSync(generalDirectory, { recursive: true });
 
-  return { deltaDirectory, qgrindDirectory, generalDirectory };
+  return { deltaDirectory, qgrindDirectory, mikronDirectory, generalDirectory };
 }
 
 function pathsOverlap(first: string, second: string): boolean {
   const relative = path.relative(path.resolve(first), path.resolve(second));
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
+function defaultDataDirectory(): string {
+  if (process.env.APPDATA) return path.join(process.env.APPDATA, "PMS_OCIMA", "data");
+  if (process.platform === "darwin") {
+    return path.join(os.homedir(), "Library", "Application Support", "PMS_OCIMA", "data");
+  }
+  return path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config"), "PMS_OCIMA", "data");
 }
 
 function sendJson(
@@ -154,7 +166,7 @@ export async function startServer(options: StartServerOptions = {}) {
   const host = options.host ?? "0.0.0.0";
   const port = options.port ?? 3010;
   const dataDirectory =
-    options.dataDirectory ?? process.env.DELTA_DATA_DIR ?? path.join(process.cwd(), "data");
+    options.dataDirectory ?? process.env.DELTA_DATA_DIR ?? defaultDataDirectory();
   const layout = prepareStorageLayout(dataDirectory);
   const backup = new BackupManager(dataDirectory, layout.generalDirectory);
   const deltaStore = new DataStore(
@@ -169,7 +181,7 @@ export async function startServer(options: StartServerOptions = {}) {
   const qgrindStore = new DataStore(layout.qgrindDirectory, backup, "qgrind", "qgrind");
   const qgrindMachine = new QgrindManager(qgrindStore);
   qgrindMachine.start();
-  const stateMonitor = new StateMonitorService(layout.generalDirectory);
+  const stateMonitor = new StateMonitorService(layout.generalDirectory, layout.mikronDirectory);
   const server = http.createServer(async (request, response) => {
     let url: URL;
     try {
@@ -268,6 +280,13 @@ export async function startServer(options: StartServerOptions = {}) {
         }
         let result;
         switch (pathname) {
+          case "/api/statemonitor/config":
+            result = { success: true, config: stateMonitor.publicConfig() };
+            break;
+          case "/api/statemonitor/save-config":
+            await stateMonitor.saveConfig(input);
+            result = { success: true };
+            break;
           case "/api/statemonitor/machines":
             result = {
               success: true,
@@ -394,6 +413,30 @@ export async function startServer(options: StartServerOptions = {}) {
           if (typeof input.cycleStart !== "number") throw new Error("Cycle start time non valido.");
           if (typeof input.isProduction !== "boolean") throw new Error("isProduction deve essere booleano.");
           store.toggleCycleProduction(input.Lavorazione, input.cycleStart, input.isProduction);
+          result = { success: true };
+          break;
+        }
+        case "/api/data/apply-cycle-merges": {
+          if (typeof input.Lavorazione !== "string") throw new Error("Lavorazione non valida.");
+          if (!passwordMatches(input.password)) {
+            sendJson(response, 403, { success: false, message: "Password errata." });
+            return;
+          }
+          const validGroups = (value: unknown): value is number[][] =>
+            Array.isArray(value) && value.every((group: unknown) =>
+              Array.isArray(group) && group.every((start: unknown) => typeof start === "number"));
+          if (!validGroups(input.removed) || !validGroups(input.added)) {
+            throw new Error("Gruppo di cicli non valido.");
+          }
+          store.applyCycleMerges(input.Lavorazione, input.removed, input.added);
+          result = { success: true };
+          break;
+        }
+        case "/api/data/set-preparation-threshold": {
+          if (typeof input.Lavorazione !== "string") throw new Error("Lavorazione non valida.");
+          if (typeof input.preparationThresholdMinutes !== "number") throw new Error("Soglia di preparazione non valida.");
+          if (typeof input.enabled !== "boolean") throw new Error("Stato della condizione non valido.");
+          store.setPreparationThresholdMinutes(input.Lavorazione, input.preparationThresholdMinutes, input.enabled);
           result = { success: true };
           break;
         }

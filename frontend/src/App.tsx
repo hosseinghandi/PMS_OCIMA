@@ -5,6 +5,7 @@ import { useExcessCount } from "./hooks/useJobs";
 import { machines, type JobTarget, type MachineId, type Tab } from "./machines";
 import { MachineWorkspace } from "./MachineWorkspace";
 import { StateMonitorWorkspace } from "./components/StateMonitorWorkspace";
+import { StateMonitorConfigDialog } from "./components/StateMonitorConfigDialog";
 import { OverallWorkspace } from "./components/OverallWorkspace";
 import { useRole } from "./lib/auth";
 
@@ -24,6 +25,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
   };
   const [active, setActive] = useState<MachineId>("delta");
   const [tab, setTab] = useState<Tab>("control");
+  const [configOpen, setConfigOpen] = useState(false);
   const [overall, setOverall] = useState(false);
   const [overallMachine, setOverallMachine] = useState<MachineId | null>(null);
   const [overallJob, setOverallJob] = useState<JobTarget | null>(null);
@@ -131,15 +133,30 @@ export function App({ onLogout }: { onLogout: () => void }) {
             <LogOut size={14} /> Esci
           </button>
         </div>
-        {!overall && <div className="m-4 mt-0 p-4 rounded-lg bg-sidebar-soft border border-white/10">
-          <div className="flex items-center gap-2 text-xs font-semibold">
-            <span className={`w-2 h-2 rounded-full shrink-0 ${linkDot}`} />
-            {linkLabel}
+        {!overall && (machine || role !== "admin" ? (
+          <div className="m-4 mt-0 p-4 rounded-lg bg-sidebar-soft border border-white/10">
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${linkDot}`} />
+              {linkLabel}
+            </div>
+            <p className="mt-1.5 text-xs font-mono text-white/60 truncate">
+              {machine ? `${machine.ipAddress}:${machine.portNumber}` : "PostgreSQL / StateMonitor"}
+            </p>
           </div>
-          <p className="mt-1.5 text-xs font-mono text-white/60 truncate">
-            {machine ? `${machine.ipAddress}:${machine.portNumber}` : "PostgreSQL / StateMonitor"}
-          </p>
-        </div>}
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfigOpen(true)}
+            title="Configura PostgreSQL / StateMonitor"
+            className="m-4 mt-0 p-4 rounded-lg bg-sidebar-soft border border-white/10 text-left hover:border-brand-500/60 hover:bg-white/5 transition cursor-pointer"
+          >
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${linkDot}`} />
+              {linkLabel}
+            </div>
+            <p className="mt-1.5 text-xs font-mono text-white/60 truncate">PostgreSQL / StateMonitor</p>
+          </button>
+        ))}
       </aside>
 
       <div className="flex-1 min-w-0 flex flex-col">
@@ -151,6 +168,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
           Copyright © 2026 OCIMA. All rights reserved.
         </footer>
       </div>
+      {configOpen && <StateMonitorConfigDialog onClose={() => setConfigOpen(false)} />}
     </div>
   );
 }

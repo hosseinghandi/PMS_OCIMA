@@ -10,7 +10,18 @@ const SUSPECT_GAP_MS = 60_000;
 export type JobInfo = { Lavorazione: string; numeroOrdine: string; quantitaRichiesta: string };
 export type JobMeta = Record<
   string,
-  { ordine: string; qta: string; lastSeen: number; addedAt?: number; manualOrder?: number; unassigned?: boolean; preparationFor?: string }
+  {
+    ordine: string;
+    qta: string;
+    lastSeen: number;
+    addedAt?: number;
+    manualOrder?: number;
+    unassigned?: boolean;
+    preparationFor?: string;
+    preparationThresholdMinutes?: number;
+    preparationThresholdEnabled?: boolean;
+    cycleMerges?: number[][];
+  }
 >;
 
 export type JobCycle = {
@@ -19,6 +30,8 @@ export type JobCycle = {
   durationMs: number;
   live?: boolean;
   isProduction?: boolean;
+  isPreparation?: boolean;
+  mergeGroup?: number;
   // The cycle has no confirmed finish and needs review.
   suspect?: boolean;
   // Number of machine stops seen in the cycle.
@@ -42,6 +55,9 @@ export type JobSummary = {
   ordine: string;
   qtaRichiesta: string;
   qtaProdotta: number;
+  preparationThresholdMinutes: number;
+  preparationThresholdEnabled: boolean;
+  preparationMs: number;
   suspectCycles: number;
   // Position in the work queue (1 = next to work on); 0 for finished jobs.
   queuePosition: number;
@@ -68,8 +84,10 @@ export type JobSummary = {
 export type JobsResult = {
   jobs: JobSummary[];
   totalJobs: number;
-  detail: { summary: JobSummary; cycles: JobCycle[]; events: JobEvent[] } | null;
+  detail: { summary: JobSummary; cycles: JobCycle[]; cycleMerges: CycleMerge[]; events: JobEvent[] } | null;
 };
+
+export type CycleMerge = { starts: number[]; productionCycles: number; durationMs: number; productionEnd: number | null };
 
 type OpenCycle = { start: number; end: number | null; stops: number; fine: boolean; inizio: boolean; runMs: number; sawRun: boolean; startSignalAt?: number };
 
@@ -82,6 +100,8 @@ type Group = {
   cycleMsTotal: number;
   cycleCount: number;
   cycleList: JobCycle[];
+  cycleMerges: CycleMerge[];
+  mergeByStart: Map<number, number>;
   open: OpenCycle | null;
   // True once the machine has given "inizio ciclo" / "fine ciclo" signals for this job.
   signals: boolean;
@@ -101,6 +121,8 @@ export function analyzeJobs(
   liveJob: string | null = null,
   getCycleProduction?: (Lavorazione: string, cycleStart: number) => boolean | undefined,
   cycleMode: "signal" | "qgrind" | "legacy" = "legacy",
+  onPreparationCycle?: (job: string, start: number, end: number) => void,
+  onFinalizedCycle?: (job: string, start: number, durationMs: number) => void,
 ): JobsResult {
   if (cycleMode === "qgrind") {
     // Older Qgrind recordings incorrectly marked a long WAIT as a cycle finish.
@@ -112,6 +134,11 @@ export function analyzeJobs(
     const key = row.j ?? "";
     let g = groups.get(key);
     if (!g) {
+      const cycleMerges = (meta[key]?.cycleMerges ?? []).map((starts) => ({
+        starts, productionCycles: 0, durationMs: 0, productionEnd: null,
+      }));
+      const mergeByStart = new Map<number, number>();
+      cycleMerges.forEach((merge, index) => merge.starts.forEach((start) => mergeByStart.set(start, index)));
       g = {
         summary: {
           Lavorazione: key,
@@ -120,6 +147,10 @@ export function analyzeJobs(
           ordine: meta[key]?.ordine ?? "",
           qtaRichiesta: meta[key]?.qta ?? "",
           qtaProdotta: 0,
+          preparationThresholdMinutes: meta[key]?.preparationThresholdMinutes ?? 0,
+          preparationThresholdEnabled: meta[key]?.preparationThresholdEnabled ??
+            (meta[key]?.preparationThresholdMinutes ?? 0) > 0,
+          preparationMs: 0,
           suspectCycles: 0,
           queuePosition: 0,
           manual: meta[key]?.manualOrder !== undefined,
@@ -142,6 +173,8 @@ export function analyzeJobs(
         cycleMsTotal: 0,
         cycleCount: 0,
         cycleList: [],
+        cycleMerges,
+        mergeByStart,
         open: null,
         signals: false,
         events: [],
@@ -156,9 +189,20 @@ export function analyzeJobs(
     if (g.events.length > MAX_EVENTS_LISTED) g.events.shift();
   };
 
-  // Closes the open cycle at time `t`. Only the complete sequence (inizio → run → stop → fine)
-  // counts as production by default; everything else is recorded with its real timing and the
-  // user decides. Machines with no cycle signals keep counting every run as production.
+  const countProduction = (g: Group, cycle: OpenCycle, end: number, durationMs: number, isProduction: boolean) => {
+    if (!isProduction) return;
+    const index = g.mergeByStart.get(cycle.start);
+    if (index === undefined) {
+      g.summary.qtaProdotta++;
+      return;
+    }
+    const merge = g.cycleMerges[index];
+    if (merge.productionCycles++ === 0) g.summary.qtaProdotta++;
+    merge.durationMs += durationMs;
+    merge.productionEnd = Math.max(merge.productionEnd ?? end, end);
+  };
+
+  // Suspect status is independent of the duration rule and manual production choice.
   const finalize = (g: Group, t: number) => {
     const c = g.open;
     if (!c) return;
@@ -167,19 +211,27 @@ export function analyzeJobs(
     const complete = c.fine && c.end !== null;
     const suspect = g.signals && !complete && c.end !== null && t - c.end > SUSPECT_GAP_MS;
     const override = getCycleProduction?.(g.summary.Lavorazione, c.start);
-    const isProduction = override ?? (complete || !g.signals);
-    g.summary.cycles++;
-    if (isProduction) g.summary.qtaProdotta++;
-    if (suspect) g.summary.suspectCycles++;
     const durationMs = end - c.start;
+    const belowPreparationThreshold =
+      g.summary.preparationThresholdEnabled &&
+      durationMs < g.summary.preparationThresholdMinutes * 60_000;
+    const isProduction = !belowPreparationThreshold && (override ?? true);
+    const isPreparation = !isProduction;
+    onFinalizedCycle?.(g.summary.Lavorazione, c.start, durationMs);
+    if (isPreparation) onPreparationCycle?.(g.summary.Lavorazione, c.start, end);
+    g.summary.cycles++;
+    countProduction(g, c, end, durationMs, isProduction);
+    if (suspect) g.summary.suspectCycles++;
     if (durationMs > 0 && durationMs <= MAX_CYCLE_MS) {
+      if (isPreparation) g.summary.preparationMs += durationMs;
       g.cycleMsTotal += durationMs;
       g.cycleCount++;
       g.summary.minCycleMs =
         g.summary.minCycleMs === null ? durationMs : Math.min(g.summary.minCycleMs, durationMs);
       g.summary.maxCycleMs =
         g.summary.maxCycleMs === null ? durationMs : Math.max(g.summary.maxCycleMs, durationMs);
-      g.cycleList.push({ start: c.start, end, durationMs, isProduction, suspect, stops: c.stops, complete });
+      const merge = g.mergeByStart.get(c.start);
+      g.cycleList.push({ start: c.start, end, durationMs, isProduction, isPreparation, suspect, stops: c.stops, complete, ...(merge !== undefined ? { mergeGroup: merge + 1 } : {}) });
       if (g.cycleList.length > MAX_CYCLES_LISTED) g.cycleList.shift();
     }
   };
@@ -188,16 +240,25 @@ export function analyzeJobs(
     const c = g.open;
     if (!c) return;
     g.open = null;
-    const isProduction = getCycleProduction?.(g.summary.Lavorazione, c.start) ?? (complete && c.sawRun);
-    g.summary.cycles++;
-    if (isProduction) g.summary.qtaProdotta++;
     const suspect = !complete || cycleOverdue(c, t);
+    const belowPreparationThreshold =
+      g.summary.preparationThresholdEnabled &&
+      c.runMs < g.summary.preparationThresholdMinutes * 60_000;
+    const isProduction = !belowPreparationThreshold &&
+      (getCycleProduction?.(g.summary.Lavorazione, c.start) ?? true);
+    const isPreparation = !isProduction;
+    onFinalizedCycle?.(g.summary.Lavorazione, c.start, c.runMs);
+    if (isPreparation) onPreparationCycle?.(g.summary.Lavorazione, c.start, t);
+    g.summary.cycles++;
+    countProduction(g, c, t, c.runMs, isProduction);
+    if (!isProduction) g.summary.preparationMs += c.runMs;
     if (suspect) g.summary.suspectCycles++;
     g.cycleMsTotal += c.runMs;
     g.cycleCount++;
     g.summary.minCycleMs = g.summary.minCycleMs === null ? c.runMs : Math.min(g.summary.minCycleMs, c.runMs);
     g.summary.maxCycleMs = g.summary.maxCycleMs === null ? c.runMs : Math.max(g.summary.maxCycleMs, c.runMs);
-    g.cycleList.push({ start: c.start, end: t, durationMs: c.runMs, isProduction, suspect, stops: c.stops, complete });
+    const merge = g.mergeByStart.get(c.start);
+    g.cycleList.push({ start: c.start, end: t, durationMs: c.runMs, isProduction, isPreparation, suspect, stops: c.stops, complete, ...(merge !== undefined ? { mergeGroup: merge + 1 } : {}) });
     if (g.cycleList.length > MAX_CYCLES_LISTED) g.cycleList.shift();
   };
 
@@ -219,7 +280,7 @@ export function analyzeJobs(
         if (prev.s) owner.workMs += dt;
         if (prev.a !== 0) owner.alarmMs += dt;
         const cycle = group(prev).open;
-        if (cycleMode !== "legacy" && cycle && prev.s) cycle.runMs += dt;
+        if (cycleMode !== "legacy" && cycle && prev.s && prev.a === 0) cycle.runMs += dt;
       }
     }
 
@@ -327,6 +388,10 @@ export function analyzeJobs(
         g.summary.suspectCycles++;
       }
     } else if (g.open && g.open.end !== null) finalize(g, last?.t ?? 0);
+    if (g.open && last && getCycleProduction?.(g.summary.Lavorazione, g.open.start) === false) {
+      if (cycleMode !== "legacy") g.summary.preparationMs += g.open.runMs;
+      onPreparationCycle?.(g.summary.Lavorazione, g.open.start, last.t);
+    }
   }
   // A Lavorazione with saved details but no samples (e.g. just reset) still exists, with zeroed values.
   for (const [key, info] of Object.entries(meta)) {
@@ -386,18 +451,20 @@ export function analyzeJobs(
       const cycles = [...g.cycleList].reverse();
       // The cycle in progress is shown right away, with its duration growing live.
       if (g.summary.live && g.open !== null && (cycleMode !== "legacy" || (g.summary.running && endT - g.open.start <= MAX_CYCLE_MS))) {
-        const isProduction = getCycleProduction?.(query.Lavorazione, g.open.start) ?? false;
+        const override = getCycleProduction?.(query.Lavorazione, g.open.start);
+        const isProduction = override ?? true;
         cycles.unshift({
           start: g.open.start,
           end: endT,
           durationMs: cycleMode !== "legacy" ? g.open.runMs : Math.max(0, endT - g.open.start),
           live: true,
           isProduction,
+          isPreparation: override === false,
           suspect: cycleMode !== "legacy" && cycleOverdue(g.open, endT),
           stops: g.open.stops,
         });
       }
-      detail = { summary: g.summary, cycles, events: [...g.events].reverse() };
+      detail = { summary: g.summary, cycles, cycleMerges: g.cycleMerges, events: [...g.events].reverse() };
     }
   }
   return { jobs, totalJobs: all.length, detail };

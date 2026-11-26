@@ -17,7 +17,7 @@ export function timelineStateDurations(jobs: Timeline["jobs"]): { run: number; s
 export function timelineAnalysisRows(jobs: Timeline["jobs"]) {
   return jobs.map((item) => ({
     jobId: item.job, job: item.job || "Senza Lavorazione", commission: item.ordine,
-    run: item.runMs, stop: item.stopMs, alarm: item.alarmMs,
+    run: item.productionMs, preparation: item.preparationMs, stop: item.stopMs, alarm: item.alarmMs,
   }));
 }
 
@@ -79,7 +79,8 @@ type BreakdownRow = { job: string; commission: string } & Partial<Record<Breakdo
 export type BreakdownState = { id: BreakdownKey; label: string; color: string };
 
 export const timelineBreakdownStates: BreakdownState[] = [
-  { id: "run", label: "RUN", color: stateColors.run },
+  { id: "run", label: "RUN PRODUZIONE", color: stateColors.run },
+  { id: "preparation", label: "PREPARAZIONE", color: stateColors.preparation },
   { id: "stop", label: "NON IN USO", color: stateColors.stop },
   { id: "alarm", label: "ERRORE", color: stateColors.alarm },
 ];

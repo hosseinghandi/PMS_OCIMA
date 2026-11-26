@@ -21,7 +21,7 @@ export type AnalysisJobRow = {
 };
 
 const legend = [
-  { label: "Run time macchina", color: stateColors.run },
+  { label: "Run produzione", color: stateColors.run },
   { label: "Start", color: stateColors.started },
   { label: "Preparazione", color: stateColors.preparation },
   { label: "Errore", color: stateColors.alarm },
@@ -35,9 +35,9 @@ function GaugeRow<T extends AnalysisJobRow>({ item, formatDuration, onOpenJob }:
 }) {
   const states = [
     { ...legend[0], value: item.run },
-    ...(item.stateMonitor
-      ? [{ ...legend[1], value: item.started ?? 0 }, { ...legend[2], value: item.preparation ?? 0 }]
-      : [{ ...legend[3], value: item.alarm ?? 0 }]),
+    ...(item.stateMonitor ? [{ ...legend[1], value: item.started ?? 0 }] : []),
+    { ...legend[2], value: item.preparation ?? 0 },
+    ...(!item.stateMonitor ? [{ ...legend[3], value: item.alarm ?? 0 }] : []),
     { ...legend[4], value: item.stop },
   ];
   const total = states.reduce((sum, state) => sum + state.value, 0);
@@ -85,7 +85,7 @@ export function AnalysisJobsList<T extends AnalysisJobRow>({ rows, formatDuratio
   const hasStateMonitor = rows.some((row) => row.stateMonitor);
   const hasOtherMachines = rows.some((row) => !row.stateMonitor);
   const visibleLegend = legend.filter((_, index) =>
-    index === 0 || index === 4 || (index === 3 ? hasOtherMachines : hasStateMonitor));
+    index === 0 || index === 2 || index === 4 || (index === 3 ? hasOtherMachines : hasStateMonitor));
   const groups = new Map<string, Map<string, T[]>>();
   const usage = new Map<string, number>();
   for (const row of rows) {
